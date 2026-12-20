@@ -50,8 +50,8 @@ GitHub **Releases** bölümünde iki hazır paket sunulur:
 ### 2. Kaynak Koddan Manuel Çalıştırma (Python 3.10+)
 
 ```powershell
-git clone https://github.com/ZenontheLancer/Ultimate-Print-Play-Tool.git
-cd Ultimate-Print-Play-Tool
+git clone https://github.com/ZenontheLancer/Ultimate-Print-n-Play-Tool.git
+cd Ultimate-Print-n-Play-Tool
 
 python -m venv .venv
 .\.venv\Scripts\activate
