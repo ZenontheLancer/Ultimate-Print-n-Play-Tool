@@ -9,6 +9,7 @@ __pycache__/
 # PyInstaller build outputs (upload Ultimate_PnP_Studio.exe via GitHub Releases)
 build/
 dist/
+release_assets/
 
 # Local user settings, backups & test exports
 settings.json

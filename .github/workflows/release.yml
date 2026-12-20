@@ -1,0 +1,54 @@
+name: Build and Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run automated test suite
+        shell: pwsh
+        run: python tests/test_engines.py
+
+      - name: Build standalone EXE (PyInstaller)
+        shell: pwsh
+        run: python -m PyInstaller --clean --noconfirm Ultimate_PnP_Studio.spec
+
+      - name: Package EXE and BAT release assets
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: python .github/scripts/package_release.py
+
+      - name: Create GitHub Release with both assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = $env:TAG_NAME
+          gh release create $tag `
+            "release_assets/Ultimate_PnP_Studio_${tag}_EXE.exe" `
+            "release_assets/Ultimate_PnP_Studio_${tag}_BAT.zip" `
+            --title "Ultimate PnP Studio $tag" `
+            --notes-file "release_assets/notes.md"
