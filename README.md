@@ -1,8 +1,26 @@
+<p align="right">
+  🌐 <b>Dil / Language:</b> <b>Türkçe</b> | <a href="README.en.md">English</a>
+</p>
+
 # Ultimate PnP Studio
 
-**Ultimate PnP Studio** (v2.2), masaüstü oyun tutkunları ve Print & Play (PnP) tasarımcıları için geliştirilmiş **9 modüllü, tek çatı altında hepsi-bir-arada** bir masaüstü Print & Play stüdyosudur.
+**Ultimate PnP Studio** (v2.3), masaüstü oyun tutkunları ve Print & Play (PnP) tasarımcıları için geliştirilmiş **9 modüllü, tek çatı altında hepsi-bir-arada** bir masaüstü Print & Play stüdyosudur.
 
-Harici ağır motorlara ihtiyaç duymadan Python + Tkinter + Pillow + `fpdf2` + `pypdf` + `pypdfium2` ile düşük bellek tüketimi ve yüksek baskı hassasiyetiyle çalışır.
+Harici ağır motorlara ihtiyaç duymadan Python + Tkinter + Pillow + `fpdf2` + `pypdf` + `pypdfium2` ile düşük bellek tüketimi, yüksek baskı hassasiyeti ve **dahili Türkçe / İngilizce (`TR | EN`) anlık dil seçimi** ile çalışır.
+
+> 🔒 **%100 Çevrimdışı & Gizlilik Garantisi**
+> **Ultimate PnP Studio'nun internet erişimi yoktur ve hiçbir verinizi toplamaz.**
+> Uygulama arka planda harici bir sunucuya bağlanmaz; telemetri, analiz, reklam veya bulut yüklemesi kesinlikle içermez. Tüm kart görselleriniz, PDF'leriniz, kutu projeleriniz ve yazıcı profilleriniz yalnızca kendi bilgisayarınızda yerel olarak işlenir.
+> *(Not: Yalnızca `.bat` kaynak sürümünün ilk kurulumunda Python paketleri için `pip` bağlantısı kullanılır; uygulama ve tek dosya `.exe` sürümü tamamen çevrimdışı çalışır.)*
+
+---
+
+## Öne Çıkan Genel Özellikler
+
+- **🌐 Canlı Dil Seçimi (`TR | EN`):** Ana Menü ve Üst Çubuk üzerinden Türkçe ve İngilizce arasında tek tıkla anında geçiş yapabilirsiniz; tercihiniz kalıcı olarak kaydedilir.
+- **🔒 Tamamen Yerel & Çevrimdışı:** İnternet bağlantısı gerekmez, sıfır veri toplama.
+- **🖱️ Evrensel Sürükle-Bırak:** Görselleri, klasörleri, PDF'leri, `.txt` deste listelerini, TTS `.json` kayıtlarını ve `.csv` tablolarını doğrudan pencereye bırakabilirsiniz.
+- **🔗 Modüller Arası Tek Tık Aktarım:** TTS Bölücü / PDF Çıkarıcı / CSV Prototipleyici → Proxy Maker → Kutu Tasarımcısı ve Duplex Kalibrasyon profilleri arasında kesintisiz veri akışı.
 
 ---
 
@@ -24,10 +42,12 @@ Harici ağır motorlara ihtiyaç duymadan Python + Tkinter + Pillow + `fpdf2` + 
 
 ## Kurulum ve Çalıştırma
 
-### 1. Hazır `.exe` ile (Kurulumsuz)
-GitHub **Releases** bölümünden `Ultimate_PnP_Studio.exe` dosyasını indirip doğrudan çalıştırabilirsiniz.
+### 1. Hazır Sürüm İndirme (GitHub Releases)
+GitHub **Releases** bölümünde iki hazır paket sunulur:
+- **`Ultimate_PnP_Studio_vX.X_EXE.exe` (Tek Dosya `.exe`):** Python veya kurulum gerektirmez; indirip doğrudan çift tıklayarak tamamen çevrimdışı çalıştırabilirsiniz.
+- **`Ultimate_PnP_Studio_vX.X_BAT.zip` (`.bat` ile Açılan Kaynak Sürümü):** ZIP'i klasöre çıkartıp `run_studio.bat` dosyasına çift tıklayın. İlk açılışta `.venv` ortamını ve bağımlılıkları otomatik kurar *(Python 3.10+ gerektirir)*; sonraki açılışlarda doğrudan sessizce başlar.
 
-### 2. Kaynak Koddan Çalıştırma (Python 3.10+)
+### 2. Kaynak Koddan Manuel Çalıştırma (Python 3.10+)
 
 ```powershell
 git clone https://github.com/ZenontheLancer/Ultimate-Print-Play-Tool.git
@@ -60,12 +80,14 @@ pip install pyinstaller
 
 ```text
 UltimatePnPStudio/
-├── main.py                     # Ana pencere, 9 modül navigasyonu ve native Windows Sürükle-Bırak
-├── core/                       # Tema, özel widget'lar, ayarlar/profiller, görsel & PDF yardımcıları
+├── main.py                     # Ana pencere, 9 modül navigasyonu, dil seçici ve Windows Sürükle-Bırak
+├── core/                       # Tema, özel widget'lar, TR/EN i18n motoru, ayarlar/profiller, görsel & PDF yardımcıları
 ├── engine/                     # Kutu (2D/3D/Foamcore), TTS bölücü/JSON, PDF çıkarıcı/araçları, kitapçık, tahta, token, CSV prototip
 ├── views/                      # Ana Menü (3×3) ve 9 etkileşimli stüdyo modülü
 ├── assets/                     # Uygulama ikonu
-├── tests/                      # 27 otomatik motor + GUI smoke testi
+├── tests/                      # Otomatik motor + GUI + TR/EN dil geçiş testleri
+├── README.md                   # Türkçe dokümantasyon
+├── README.en.md                # English documentation
 ├── requirements.txt
 ├── run_studio.bat
 └── Ultimate_PnP_Studio.spec

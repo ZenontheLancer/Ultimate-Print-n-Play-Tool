@@ -1,4 +1,4 @@
-"""Ultimate PnP Studio — Main application shell, navigation bar, DnD & cross-module router (v2.2)."""
+"""Ultimate PnP Studio — Main application shell, navigation bar, DnD & cross-module router (v2.3)."""
 
 from __future__ import annotations
 
@@ -17,13 +17,14 @@ if _ROOT_DIR not in sys.path:
 
 # Bind Windows taskbar icon cleanly to this application
 try:
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ultimatepnp.studio.2.2")
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ultimatepnp.studio.2.3")
 except Exception:
     pass
 
 from core import theme
 from core.dnd import enable_window_file_drop
-from core.widgets import make_btn, make_studio_logo
+from core.i18n import get_lang, localize_widget_tree, set_lang, tr
+from core.widgets import Segmented, make_btn, make_studio_logo
 
 
 class UltimatePnPApp:
@@ -117,6 +118,10 @@ class UltimatePnPApp:
         self._dnd_enabled = enable_window_file_drop(self.root, self._on_file_drop)
 
     def _build_topbar(self) -> None:
+        for child in self.topbar.winfo_children():
+            child.destroy()
+        self._nav_buttons.clear()
+
         inner = tk.Frame(self.topbar, bg=theme.BG_PANEL, padx=10, pady=6)
         inner.pack(fill="x")
 
@@ -158,6 +163,17 @@ class UltimatePnPApp:
             btn.pack(side="left", padx=(0, 4))
             self._nav_buttons[mod_id] = btn
 
+        # Live TR | EN language switcher pill on the right of TopBar
+        self._topbar_lang_var = tk.StringVar(value=get_lang())
+        Segmented(
+            inner,
+            [("TR", "tr"), ("EN", "en")],
+            self._topbar_lang_var,
+            command=lambda: self.switch_language(self._topbar_lang_var.get()),
+            font=theme.FONT_SMALL,
+            height=26,
+        ).pack(side="right", padx=(8, 0))
+
         tk.Label(
             inner,
             text="Alt+H",
@@ -166,13 +182,36 @@ class UltimatePnPApp:
             fg=theme.FG_DIM,
         ).pack(side="right")
 
+    def switch_language(self, new_lang: str) -> None:
+        """Persist selected UI language ('tr' | 'en') and live-rebuild all screens."""
+        clean = "en" if str(new_lang).lower().startswith("en") else "tr"
+        if clean == get_lang():
+            return
+        set_lang(clean)
+        cur = self._active_id or "home"
+        for view in list(self._views.values()):
+            try:
+                if hasattr(view, "on_hide"):
+                    view.on_hide()
+                view.destroy()
+            except Exception:
+                pass
+        self._views.clear()
+        self._active_id = None
+        self._build_topbar()
+        self.open_module(cur)
+
     def _get_or_create_view(self, mod_id: str) -> tk.Frame:
         if mod_id in self._views:
             return self._views[mod_id]
 
         if mod_id == "home":
             from views.home_hub import HomeHubView
-            view = HomeHubView(self.content_host, on_open_module=self.open_module)
+            view = HomeHubView(
+                self.content_host,
+                on_open_module=self.open_module,
+                on_switch_lang=self.switch_language,
+            )
         elif mod_id == "proxy":
             from views.proxy_maker import ProxyMakerView
             view = ProxyMakerView(self.content_host, app_shell=self)
@@ -203,6 +242,7 @@ class UltimatePnPApp:
         else:
             raise ValueError(f"Unknown module id: {mod_id}")
 
+        localize_widget_tree(view)
         self._views[mod_id] = view
         return view
 
@@ -225,7 +265,7 @@ class UltimatePnPApp:
             if not self.topbar.winfo_ismapped():
                 self.topbar.pack(side="top", fill="x", before=self.content_host)
                 self.topbar_border.pack(side="top", fill="x", before=self.content_host)
-            self.root.title(f"Ultimate PnP Studio  —  {self.FULL_TITLES.get(mod_id, '')}")
+            self.root.title(f"Ultimate PnP Studio  —  {tr(self.FULL_TITLES.get(mod_id, ''))}")
 
         for m_id, _lbl, accent in self.MODULE_META:
             btn = self._nav_buttons[m_id]

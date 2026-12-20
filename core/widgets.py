@@ -9,6 +9,7 @@ from typing import Callable, Optional
 from PIL import Image, ImageDraw, ImageTk
 
 from core import theme
+from core.i18n import tr
 
 # ── Bounded LRU cache for rounded-rectangle PhotoImages (ss=2 for 4x speed) ──
 _RR_CACHE: OrderedDict[tuple, ImageTk.PhotoImage] = OrderedDict()
@@ -88,6 +89,7 @@ class RoundButton(tk.Canvas):
         disabled_bg: str = "#272830",
         disabled_fg: str = "#666A78",
     ):
+        text = tr(text)
         self.font_spec = font or theme.FONT_BOLD
         self.f = tkfont.Font(parent, font=self.font_spec)
         self._fixed_width = width
@@ -129,7 +131,7 @@ class RoundButton(tk.Canvas):
             kw.update(cnf)
         redraw = False
         if "text" in kw:
-            self.label_text = kw.pop("text")
+            self.label_text = tr(kw.pop("text"))
             redraw = True
         if "state" in kw:
             self.btn_state = kw.pop("state")
@@ -275,14 +277,14 @@ class Segmented(tk.Canvas):
         height: int = 30,
         pad: int = 3,
     ):
-        self.options = options
+        self.options = [(tr(lbl), val) for lbl, val in options]
         self.var, self.cmd = variable, command
         self.pad = pad
         self.font_spec = font or theme.FONT_UI
         base = self.font_spec
         self.bold_spec = (base[0], base[1], "bold")
         f = tkfont.Font(parent, font=self.bold_spec)
-        want = sum(f.measure(lbl) + 18 for lbl, _ in options) + 2 * pad
+        want = sum(f.measure(lbl) + 18 for lbl, _ in self.options) + 2 * pad
         super().__init__(
             parent,
             width=want,
@@ -541,9 +543,9 @@ def make_card_section(
     if title:
         head = tk.Frame(outer, bg=theme.BG_SURFACE)
         head.pack(fill="x", padx=12, pady=(10, 0))
-        tk.Label(head, text=title, font=theme.FONT_TITLE, bg=theme.BG_SURFACE, fg=theme.FG_PRIMARY).pack(side="left")
+        tk.Label(head, text=tr(title), font=theme.FONT_TITLE, bg=theme.BG_SURFACE, fg=theme.FG_PRIMARY).pack(side="left")
         if hint:
-            tk.Label(head, text=hint, font=theme.FONT_SMALL, bg=theme.BG_SURFACE, fg=theme.FG_MUTED).pack(side="right")
+            tk.Label(head, text=tr(hint), font=theme.FONT_SMALL, bg=theme.BG_SURFACE, fg=theme.FG_MUTED).pack(side="right")
     body = tk.Frame(outer, bg=theme.BG_SURFACE)
     body.pack(fill="both", expand=True, padx=12, pady=(8, 12))
     return body
@@ -552,7 +554,7 @@ def make_card_section(
 def make_row(parent: tk.Misc, label: str, pady: int = 4, on_highlight: Optional[Callable[[bool], None]] = None) -> tk.Frame:
     row = tk.Frame(parent, bg=theme.BG_SURFACE)
     row.pack(fill="x", pady=pady)
-    lbl = tk.Label(row, text=label, font=theme.FONT_UI, bg=theme.BG_SURFACE, fg=theme.FG_PRIMARY)
+    lbl = tk.Label(row, text=tr(label), font=theme.FONT_UI, bg=theme.BG_SURFACE, fg=theme.FG_PRIMARY)
     lbl.pack(side="left")
     if on_highlight:
         row.bind("<Enter>", lambda e: on_highlight(True), add="+")
@@ -563,7 +565,7 @@ def make_row(parent: tk.Misc, label: str, pady: int = 4, on_highlight: Optional[
 
 
 def make_field_label(parent: tk.Misc, text: str, pady=(0, 0), bg: Optional[str] = None) -> tk.Label:
-    lbl = tk.Label(parent, text=text, font=theme.FONT_UI, bg=bg or widget_bg(parent), fg=theme.FG_MUTED)
+    lbl = tk.Label(parent, text=tr(text), font=theme.FONT_UI, bg=bg or widget_bg(parent), fg=theme.FG_MUTED)
     lbl.pack(anchor="w", pady=pady)
     return lbl
 

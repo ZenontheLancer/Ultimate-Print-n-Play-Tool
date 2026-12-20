@@ -53,6 +53,7 @@ class SettingsManager:
         self._subscribers: list[Callable[[], None]] = []
         self._data: dict = {
             "version": 2,
+            "language": "tr",
             "printer_profiles": [
                 PrinterProfile(name=DEFAULT_PROFILE_NAME, offset_x_mm=0.0, offset_y_mm=0.0).to_dict()
             ],
@@ -92,12 +93,37 @@ class SettingsManager:
         if callback not in self._subscribers:
             self._subscribers.append(callback)
 
+    def unsubscribe(self, callback: Callable[[], None]) -> None:
+        self._subscribers = [cb for cb in self._subscribers if cb != callback]
+
     def _notify(self) -> None:
+        alive: list[Callable[[], None]] = []
         for cb in list(self._subscribers):
+            owner = getattr(cb, "__self__", None)
+            if owner is not None and hasattr(owner, "winfo_exists"):
+                try:
+                    if not owner.winfo_exists():
+                        continue
+                except Exception:
+                    continue
+            alive.append(cb)
             try:
                 cb()
             except Exception:
                 pass
+        self._subscribers = alive
+
+    # ── UI Language ('tr' | 'en') ────────────────────────────────────────────
+    def get_language(self) -> str:
+        lang = str(self._data.get("language", "tr")).lower().strip()
+        return lang if lang in ("tr", "en") else "tr"
+
+    def set_language(self, lang: str) -> None:
+        clean = "en" if str(lang).lower().strip().startswith("en") else "tr"
+        if self._data.get("language") != clean:
+            self._data["language"] = clean
+            self.save()
+            self._notify()
 
     # ── Printer Profiles ─────────────────────────────────────────────────────
     def list_profiles(self) -> list[PrinterProfile]:

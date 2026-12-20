@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
-from typing import Callable
+from typing import Callable, Optional
 
 from core import theme
+from core.i18n import get_lang, tr
 from core.settings import get_settings
-from core.widgets import make_btn, make_scrollable_frame, make_studio_logo
+from core.widgets import Segmented, make_btn, make_scrollable_frame, make_studio_logo
 
 
 class _ModuleCard(tk.Frame):
@@ -337,9 +338,15 @@ def _draw_pdf_tools_art(cv: tk.Canvas, accent: str) -> None:
 class HomeHubView(tk.Frame):
     """Scrollable responsive 3x3 Startup Launcher Hub hosting all 9 PnP Studio modules."""
 
-    def __init__(self, parent: tk.Misc, on_open_module: Callable[[str], None]):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        on_open_module: Callable[[str], None],
+        on_switch_lang: Optional[Callable[[str], None]] = None,
+    ):
         super().__init__(parent, bg=theme.BG_MAIN)
         self.on_open_module = on_open_module
+        self.on_switch_lang = on_switch_lang
 
         scroll_outer, self._scroll_cv, scroll_inner = make_scrollable_frame(self, bg=theme.BG_MAIN, padx=0, pady=0)
         scroll_outer.pack(fill="both", expand=True)
@@ -350,11 +357,11 @@ class HomeHubView(tk.Frame):
         center = tk.Frame(outer, bg=theme.BG_MAIN)
         center.pack(anchor="center")
 
-        # ── Brand Hero Header ────────────────────────────────────────────────
+        # ── Brand Hero Header + Language Switcher ────────────────────────────
         hero = tk.Frame(center, bg=theme.BG_MAIN)
-        hero.pack(pady=(0, 16))
+        hero.pack(fill="x", padx=7, pady=(0, 16))
         logo_row = tk.Frame(hero, bg=theme.BG_MAIN)
-        logo_row.pack()
+        logo_row.pack(side="left")
         make_studio_logo(logo_row, size=44).pack(side="left", padx=(0, 14))
         title_box = tk.Frame(logo_row, bg=theme.BG_MAIN)
         title_box.pack(side="left")
@@ -366,7 +373,7 @@ class HomeHubView(tk.Frame):
         )
         tk.Label(
             t_line,
-            text="v2.2 • 9 Modül",
+            text=tr("v2.3 • 9 Modül"),
             font=theme.FONT_SMALL,
             bg=theme.BG_SURFACE,
             fg=theme.ACCENT_BLUE,
@@ -378,11 +385,31 @@ class HomeHubView(tk.Frame):
 
         tk.Label(
             title_box,
-            text="Eksiksiz masaüstü Print & Play stüdyosu: kart, kutu 3D, TTS, kitapçık, tahta, token, prototip ve PDF kalibrasyon",
+            text=tr("Eksiksiz masaüstü Print & Play stüdyosu: kart, kutu 3D, TTS, kitapçık, tahta, token, prototip ve PDF kalibrasyon"),
             font=theme.FONT_UI,
             bg=theme.BG_MAIN,
             fg=theme.FG_MUTED,
         ).pack(anchor="w")
+
+        if self.on_switch_lang is not None:
+            lang_box = tk.Frame(hero, bg=theme.BG_MAIN)
+            lang_box.pack(side="right", anchor="center", padx=(16, 0))
+            tk.Label(
+                lang_box,
+                text="🌐",
+                font=theme.FONT_UI,
+                bg=theme.BG_MAIN,
+                fg=theme.FG_MUTED,
+            ).pack(side="left", padx=(0, 6))
+            self._lang_var = tk.StringVar(value=get_lang())
+            Segmented(
+                lang_box,
+                [("TR", "tr"), ("EN", "en")],
+                self._lang_var,
+                command=lambda: self.on_switch_lang(self._lang_var.get()),
+                font=theme.FONT_SMALL,
+                height=28,
+            ).pack(side="left")
 
         # ── Symmetric 3x3 Launcher Grid (9 Modules) ──────────────────────────
         grid = tk.Frame(center, bg=theme.BG_MAIN)
@@ -523,6 +550,31 @@ class HomeHubView(tk.Frame):
             fg=theme.FG_MUTED,
         ).pack(side="right")
 
+        # ── 100% Offline & Privacy Guarantee Banner ──────────────────────────
+        privacy = tk.Frame(
+            center,
+            bg="#15241F",
+            highlightbackground="#255444",
+            highlightthickness=1,
+            padx=16,
+            pady=8,
+        )
+        privacy.pack(fill="x", padx=7, pady=(8, 0))
+        tk.Label(
+            privacy,
+            text=tr("🔒 %100 Çevrimdışı • İnternet erişimi yoktur, verilerinizi toplamaz"),
+            font=theme.FONT_BOLD,
+            bg="#15241F",
+            fg=theme.SUCCESS_GREEN,
+        ).pack(side="left")
+        tk.Label(
+            privacy,
+            text=tr("Tüm dosyalarınız yalnızca kendi bilgisayarınızda işlenir"),
+            font=theme.FONT_SMALL,
+            bg="#15241F",
+            fg=theme.FG_MUTED,
+        ).pack(side="right")
+
         self._refresh_status_strip()
         get_settings().subscribe(self._on_settings_changed)
 
@@ -535,7 +587,7 @@ class HomeHubView(tk.Frame):
     def _refresh_status_strip(self) -> None:
         try:
             cnt = len(get_settings().list_profiles())
-            self._profile_badge.config(text=f"Yazıcı Profili: {cnt}")
+            self._profile_badge.config(text=tr(f"Yazıcı Profili: {cnt}"))
         except Exception:
             pass
 

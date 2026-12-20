@@ -19,6 +19,7 @@ from typing import Optional
 from PIL import ImageTk
 
 from core import theme
+from core.i18n import tr
 from core.settings import get_settings
 from core.widgets import (
     Segmented,
@@ -376,7 +377,7 @@ class CardPrototyperView(tk.Frame):
         for i, c in enumerate(self._cards):
             total_copies += max(1, int(c.qty))
             self.tree.insert("", "end", iid=str(i), values=(c.name, c.card_type, c.cost, f"×{c.qty}"))
-        self.deck_sum_lbl.config(text=f"{len(self._cards)} benzersiz • {total_copies} toplam kart")
+        self.deck_sum_lbl.config(text=tr(f"{len(self._cards)} benzersiz • {total_copies} toplam kart"))
         if self._cards:
             idx = max(0, min(len(self._cards) - 1, select_idx))
             self._select_index(idx)
@@ -443,7 +444,7 @@ class CardPrototyperView(tk.Frame):
         if self.tree.exists(iid):
             self.tree.item(iid, values=(c.name, c.card_type, c.cost, f"×{c.qty}"))
         total_copies = sum(max(1, int(x.qty)) for x in self._cards)
-        self.deck_sum_lbl.config(text=f"{len(self._cards)} benzersiz • {total_copies} toplam kart")
+        self.deck_sum_lbl.config(text=tr(f"{len(self._cards)} benzersiz • {total_copies} toplam kart"))
         self._schedule_preview()
 
     def _set_card_color(self, hex_col: str) -> None:
@@ -566,7 +567,7 @@ class CardPrototyperView(tk.Frame):
         card = self._cards[self._selected_idx]
         cfg = self._build_config()
         w_mm, h_mm = PROTO_CARD_SIZES_MM.get(cfg.size_name, (63.5, 88.9))
-        self.prev_lbl.config(text=f"Önizleme — {card.name}")
+        self.prev_lbl.config(text=tr(f"Önizleme — {card.name}"))
         self.nav_lbl.config(text=f"{self._selected_idx + 1} / {len(self._cards)}")
 
         pad = 24

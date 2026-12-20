@@ -564,6 +564,28 @@ class TestGuiSmoke(unittest.TestCase):
                 self.assertAlmostEqual(proxy.back_offset_y_mm.get(), -0.75, places=2)
             finally:
                 get_settings().delete_profile(test_prof_name)
+
+            # Verify live TR -> EN -> TR language switcher across Home Hub & all 9 modules
+            from core.i18n import get_lang
+            orig_lang = get_lang()
+            try:
+                app.open_module("box")
+                app.switch_language("en")
+                root.update_idletasks()
+                self.assertEqual(get_lang(), "en")
+                self.assertEqual(app._nav_buttons["box"].cget("text"), "Box 3D")
+                self.assertIn("Box Designer", root.title())
+                for m_id in ("home", "proxy", "box", "splitter", "pdf_extract", "booklet", "board", "tokens", "prototyper", "pdf_tools"):
+                    app.open_module(m_id)
+                    root.update_idletasks()
+                    self.assertEqual(app._active_id, m_id)
+                app.switch_language("tr")
+                root.update_idletasks()
+                self.assertEqual(get_lang(), "tr")
+                self.assertEqual(app._nav_buttons["box"].cget("text"), "Kutu 3D")
+            finally:
+                if get_lang() != orig_lang:
+                    app.switch_language(orig_lang)
         finally:
             root.destroy()
 
@@ -1116,6 +1138,28 @@ class TestFaz3Features(unittest.TestCase):
             self.assertEqual(len(files), len(cards))
             self.assertTrue(os.path.isfile(deck_path))
             self.assertIn("3 Ateş Topu", deck_txt)
+
+    def test_i18n_translations_and_settings_persistence(self):
+        from core.i18n import get_lang, set_lang, tr
+
+        orig = get_lang()
+        try:
+            set_lang("tr")
+            self.assertEqual(tr("PDF oluştur"), "PDF oluştur")
+            self.assertEqual(tr("Yazıcı Profili: 2"), "Yazıcı Profili: 2")
+
+            set_lang("en")
+            self.assertEqual(tr("PDF oluştur"), "Create PDF")
+            self.assertEqual(tr("← Menü"), "← Home")
+            self.assertEqual(tr("🔒 %100 Çevrimdışı • İnternet erişimi yoktur, verilerinizi toplamaz"), "🔒 100% Offline • No internet access, collects zero user data")
+            self.assertEqual(tr("Yazıcı Profili: 2"), "Printer Profiles: 2")
+            self.assertEqual(tr("Sayfa 2 / 5"), "Page 2 / 5")
+            self.assertEqual(tr("4 yaprak"), "4 sheets")
+            self.assertEqual(tr("A4 Dikey"), "A4 Portrait")
+            # Already-English strings ending in 's.' must not be corrupted
+            self.assertEqual(tr("All cards."), "All cards.")
+        finally:
+            set_lang(orig)
 
 
 if __name__ == "__main__":

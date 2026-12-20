@@ -23,6 +23,7 @@ from typing import Optional
 from PIL import Image, ImageTk
 
 from core import theme
+from core.i18n import tr
 from core.image_utils import ThumbnailCache
 from core.pdf_utils import SAYFA_BOYUTLARI, resolve_page_size
 from core.widgets import (
@@ -167,7 +168,7 @@ class BoxDesignerView(tk.Frame):
 
         # Per-face editor bound variables
         self.face_select_var = tk.StringVar(value="")
-        self.face_img_lbl_var = tk.StringVar(value="Görsel seçilmedi")
+        self.face_img_lbl_var = tk.StringVar(value=tr("Görsel seçilmedi"))
         self.face_fit_var = tk.StringVar(value="cover")
         self.face_rot_var = tk.IntVar(value=0)
         self.face_auto_align_var = tk.BooleanVar(value=True)
@@ -1150,14 +1151,14 @@ class BoxDesignerView(tk.Frame):
         plan = calculate_tiling(primary, cfg)
 
         if len(self._current_nets) == 1:
-            self.lbl_net_dims.config(text=f"Şablon: {primary.width_mm:.1f} × {primary.height_mm:.1f} mm")
+            self.lbl_net_dims.config(text=tr(f"Şablon: {primary.width_mm:.1f} × {primary.height_mm:.1f} mm"))
         else:
             n0, n1 = self._current_nets[0], self._current_nets[1]
             self.lbl_net_dims.config(
-                text=f"Kapak: {n0.width_mm:.0f}×{n0.height_mm:.0f}  |  Taban: {n1.width_mm:.0f}×{n1.height_mm:.0f} mm"
+                text=tr(f"Kapak: {n0.width_mm:.0f}×{n0.height_mm:.0f}  |  Taban: {n1.width_mm:.0f}×{n1.height_mm:.0f} mm")
             )
 
-        self.lbl_paper_info.config(text=f"Kağıt: {cfg.page_size_name} ({pw:.0f} × {ph:.0f} mm)  •  Bleed: {cfg.bleed_mm:.1f} mm")
+        self.lbl_paper_info.config(text=tr(f"Kağıt: {cfg.page_size_name} ({pw:.0f} × {ph:.0f} mm)  •  Bleed: {cfg.bleed_mm:.1f} mm"))
 
         all_plans = [calculate_tiling(n, cfg) for n in self._current_nets]
         total_pages = sum(len(p.tiles) for p in all_plans)
@@ -1165,22 +1166,22 @@ class BoxDesignerView(tk.Frame):
 
         if all_fit:
             self.lbl_fit_badge.config(
-                text=f"✓ Sığıyor ({total_pages} sayfa)", bg=theme.SUCCESS_SOFT, fg=theme.SUCCESS_GREEN
+                text=tr(f"✓ Sığıyor ({total_pages} sayfa)"), bg=theme.SUCCESS_SOFT, fg=theme.SUCCESS_GREEN
             )
-            self.lbl_tiling_detail.config(text="Şablon seçili kağıda tek parça halinde sığıyor.")
+            self.lbl_tiling_detail.config(text=tr("Şablon seçili kağıda tek parça halinde sığıyor."))
         elif cfg.poster_tiling:
             self.lbl_fit_badge.config(
-                text=f"Poster Bölme ({total_pages} sayfa)", bg="#3A3114", fg=theme.WARNING_AMBER
+                text=tr(f"Poster Bölme ({total_pages} sayfa)"), bg="#3A3114", fg=theme.WARNING_AMBER
             )
             self.lbl_tiling_detail.config(
-                text=f"Şablon tek sayfadan büyük — {plan.cols}×{plan.rows} poster parçasına bölünecek ({plan.overlap_mm:.0f} mm bindirme + hizalama artıları)."
+                text=tr(f"Şablon tek sayfadan büyük — {plan.cols}×{plan.rows} poster parçasına bölünecek ({plan.overlap_mm:.0f} mm bindirme + hizalama artıları).")
             )
         else:
             self.lbl_fit_badge.config(
-                text="⚠ Kağıttan taşıyor!", bg=theme.DANGER_SOFT, fg=theme.DANGER_TEXT
+                text=tr("⚠ Kağıttan taşıyor!"), bg=theme.DANGER_SOFT, fg=theme.DANGER_TEXT
             )
             self.lbl_tiling_detail.config(
-                text="Şablon seçili kağıda sığmıyor. Daha büyük kağıt (A3) seçin veya Poster Bölme'yi açın."
+                text=tr("Şablon seçili kağıda sığmıyor. Daha büyük kağıt (A3) seçin veya Poster Bölme'yi açın.")
             )
 
     # ══════════════════════════════════════════════════════════════════════
@@ -1212,7 +1213,7 @@ class BoxDesignerView(tk.Frame):
                     text=f"{face.label}  •  {face.rect[2]:.1f} × {face.rect[3]:.1f} mm  •  Katlama yönü: {face.fold_up_deg}°"
                 )
             st = self.face_styles.get(face_id, FaceStyle())
-            self.face_img_lbl_var.set(os.path.basename(st.image_path) if st.image_path else "Görsel seçilmedi")
+            self.face_img_lbl_var.set(os.path.basename(st.image_path) if st.image_path else tr("Görsel seçilmedi"))
             self.face_fit_var.set(st.fit_mode)
             self.face_rot_var.set(st.rotation)
             self.face_auto_align_var.set(st.auto_fold_align)
@@ -1285,7 +1286,7 @@ class BoxDesignerView(tk.Frame):
             return
         st = self._get_or_create_style(self.selected_face_id)
         st.image_path = ""
-        self.face_img_lbl_var.set("Görsel seçilmedi")
+        self.face_img_lbl_var.set(tr("Görsel seçilmedi"))
         self._tex_3d_dirty = True
         self._schedule_redraw()
 

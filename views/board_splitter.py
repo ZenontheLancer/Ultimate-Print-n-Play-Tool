@@ -16,6 +16,7 @@ from typing import Optional
 from PIL import Image, ImageOps, ImageTk
 
 from core import theme
+from core.i18n import tr
 from core.image_utils import estimate_image_dpi
 from core.settings import get_settings
 from core.widgets import (
@@ -521,7 +522,7 @@ class BoardSplitterView(tk.Frame):
         self._plan = compute_board_tile_plan(cfg)
 
         n_tiles = len(self._plan.tiles)
-        self.stat_vals["tiles"].config(text=f"{self._plan.cols}×{self._plan.rows} ({n_tiles} s.)")
+        self.stat_vals["tiles"].config(text=tr(f"{self._plan.cols}×{self._plan.rows} ({n_tiles} s.)"))
         self.stat_vals["total"].config(text=f"{self._plan.total_w_mm:.0f}×{self._plan.total_h_mm:.0f} mm")
 
         if self._src_orig_size[0] > 0 and not self._is_pdf:

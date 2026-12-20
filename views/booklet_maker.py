@@ -20,6 +20,7 @@ from typing import Optional
 from PIL import Image, ImageTk
 
 from core import theme
+from core.i18n import tr
 from core.settings import DEFAULT_PROFILE_NAME, get_settings
 from core.widgets import (
     Segmented,
@@ -508,22 +509,22 @@ class BookletMakerView(tk.Frame):
 
         # Update KPI strip
         pad_note = f"{n} → {self._plan.padded_pages} s." if self._plan.blank_pages else f"{n} sayfa"
-        self.stat_vals["pages"].config(text=pad_note)
-        self.stat_vals["sheets"].config(text=f"{self._plan.physical_sheets} yaprak")
+        self.stat_vals["pages"].config(text=tr(pad_note))
+        self.stat_vals["sheets"].config(text=tr(f"{self._plan.physical_sheets} yaprak"))
         self.stat_vals["size"].config(text=f"{self._plan.page_w_mm:.0f}×{self._plan.page_h_mm:.0f} mm")
 
         # Update duplex hint
         fmt_lbl = BOOKLET_FORMATS[cfg.booklet_format][0]
-        self.sheet_badge_lbl.config(text=fmt_lbl)
+        self.sheet_badge_lbl.config(text=tr(fmt_lbl))
         back_rot = self._plan.sides[1].rotate_180 if len(self._plan.sides) > 1 else False
         if back_rot:
             self.flip_hint_lbl.config(
-                text="↻ Arka yüzler otomatik 180° döndürülecek — yazıcıyı seçtiğiniz çevirme yönünde bırakın.",
+                text=tr("↻ Arka yüzler otomatik 180° döndürülecek — yazıcıyı seçtiğiniz çevirme yönünde bırakın."),
                 fg=theme.WARNING_AMBER,
             )
         else:
             self.flip_hint_lbl.config(
-                text="✓ Ön ve arka yüzler dik basılır — yazıcıda seçtiğiniz çevirme yönüyle tam hizalanır.",
+                text=tr("✓ Ön ve arka yüzler dik basılır — yazıcıda seçtiğiniz çevirme yönüyle tam hizalanır."),
                 fg=theme.SUCCESS_GREEN,
             )
 
@@ -566,7 +567,7 @@ class BookletMakerView(tk.Frame):
         back = self._plan.sides[s_idx * 2 + 1]
 
         demo_tag = " (Örnek 8 Sayfa)" if self._src_page_count == 0 else ""
-        self.sheet_title_lbl.config(text=f"Yaprak {s_idx + 1} / {self._plan.physical_sheets}{demo_tag}")
+        self.sheet_title_lbl.config(text=tr(f"Yaprak {s_idx + 1} / {self._plan.physical_sheets}{demo_tag}"))
         self.sheet_nav_lbl.config(text=f"{s_idx + 1} / {self._plan.physical_sheets}")
 
         # Draw Front on top half and Back on bottom half (or side-by-side if portrait sheet fits wider)

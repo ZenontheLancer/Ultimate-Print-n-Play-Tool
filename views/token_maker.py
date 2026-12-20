@@ -21,6 +21,7 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from core import theme
+from core.i18n import tr
 from core.settings import DEFAULT_PROFILE_NAME, get_settings
 from core.widgets import (
     Segmented,
@@ -613,9 +614,9 @@ class TokenMakerView(tk.Frame):
 
         # If no items yet, preview the empty layout packing slots live!
         if not self._plan.pages:
-            self.prev_title_lbl.config(text="Kapasite Önizleme (Görsel Ekleyin)")
-            self.prev_badge_lbl.config(text=f"{self._plan.slots_per_page} adet / sayfa")
-            self.page_nav_lbl.config(text="Örnek")
+            self.prev_title_lbl.config(text=tr("Kapasite Önizleme (Görsel Ekleyin)"))
+            self.prev_badge_lbl.config(text=tr(f"{self._plan.slots_per_page} adet / sayfa"))
+            self.page_nav_lbl.config(text=tr("Örnek"))
             demo_plan = compute_token_layout([TokenItem(image_path="", qty=self._plan.slots_per_page)], cfg)
             placements = demo_plan.pages[0].placements if demo_plan.pages else []
             is_back = False
@@ -623,9 +624,9 @@ class TokenMakerView(tk.Frame):
             pg = self._plan.pages[self._active_page_idx]
             placements = pg.placements
             is_back = pg.is_back
-            self.prev_title_lbl.config(text=f"Baskı Önizleme — {self.paper_var.get()}")
+            self.prev_title_lbl.config(text=tr(f"Baskı Önizleme — {self.paper_var.get()}"))
             self.prev_badge_lbl.config(
-                text="ARKA YÜZ (Aynalı)" if is_back else ("STANDEE (Katlanır)" if cfg.kind == "standee" else "ÖN YÜZ"),
+                text=tr("ARKA YÜZ (Aynalı)" if is_back else ("STANDEE (Katlanır)" if cfg.kind == "standee" else "ÖN YÜZ")),
                 fg=theme.WARNING_AMBER if is_back else theme.ACCENT_BLUE,
             )
             self.page_nav_lbl.config(text=f"{self._active_page_idx + 1} / {len(self._plan.pages)}")

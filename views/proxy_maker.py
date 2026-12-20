@@ -25,6 +25,7 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageTk
 
 from core import theme
+from core.i18n import tr
 from core.image_utils import (
     ThumbnailCache,
     add_bleed,
@@ -581,11 +582,11 @@ class ProxyMakerView(tk.Frame):
             self.stat_vals["layout"].config(text=f"{cols}×{rows}")
             self.stat_vals["pages"].config(text=str(pages))
             if is_gf:
-                self.stat_labels["pages"].config(text="sayfa (Gutterfold)")
+                self.stat_labels["pages"].config(text=tr("sayfa (Gutterfold)"))
             else:
-                self.stat_labels["pages"].config(text="sayfa (ön + arka)" if has_back else "sayfa")
+                self.stat_labels["pages"].config(text=tr("sayfa (ön + arka)" if has_back else "sayfa"))
             lines = sum(1 for ln in raw.splitlines() if ln.strip())
-            self.list_count_lbl.config(text=f"{lines} satır")
+            self.list_count_lbl.config(text=tr(f"{lines} satır"))
 
             # Low-DPI Preflight warning banner
             if hasattr(self, "preflight_bar"):

@@ -21,6 +21,7 @@ from typing import Optional
 from PIL import Image, ImageOps, ImageTk
 
 from core import theme
+from core.i18n import tr
 from core.settings import DEFAULT_PROFILE_NAME, PrinterProfile, get_settings
 from core.widgets import (
     Segmented,
@@ -979,15 +980,15 @@ class PdfToolsView(tk.Frame):
 
         # If on Tab 1 and no PDF loaded yet, draw interactive live Duplex Calibration simulator!
         if self._preview_pil is None:
-            self.page_nav_lbl.config(text="Simülasyon" if cur_tab == 0 else "0 / 0")
-            self.preview_title_lbl.config(text="Duplex Kalibrasyon Simülatörü")
-            self.preview_dim_lbl.config(text="Canlı X/Y Görselleştirme")
+            self.page_nav_lbl.config(text=tr("Simülasyon") if cur_tab == 0 else "0 / 0")
+            self.preview_title_lbl.config(text=tr("Duplex Kalibrasyon Simülatörü"))
+            self.preview_dim_lbl.config(text=tr("Canlı X/Y Görselleştirme"))
             self._draw_calibration_simulator(cv, cw, ch)
             return
 
         # Render loaded PDF page centered with crisp drop shadow
         fname = os.path.basename(self._preview_pdf_path)
-        self.preview_title_lbl.config(text=f"Önizleme — {fname}")
+        self.preview_title_lbl.config(text=tr(f"Önizleme — {fname}"))
         self.page_nav_lbl.config(text=f"{self._preview_page_idx + 1} / {self._page_count}")
         if self._preview_page_idx < len(self._page_sizes):
             pw_mm, ph_mm = self._page_sizes[self._preview_page_idx]
@@ -1585,20 +1586,20 @@ class PdfToolsView(tk.Frame):
 
     def _draw_image_to_pdf_preview(self, cv: tk.Canvas, cw: int, ch: int) -> None:
         if not self._img_files:
-            self.preview_title_lbl.config(text="Görseller → PDF Önizleme")
-            self.preview_dim_lbl.config(text="A4 • A5 • Kendi Boyutu (Maks A4)")
+            self.preview_title_lbl.config(text=tr("Görseller → PDF Önizleme"))
+            self.preview_dim_lbl.config(text=tr("A4 • A5 • Kendi Boyutu (Maks A4)"))
             self.page_nav_lbl.config(text="0 / 0")
             cv.create_text(
                 cw / 2.0,
                 ch / 2.0 - 12,
-                text="Henüz görsel eklenmedi",
+                text=tr("Henüz görsel eklenmedi"),
                 fill=theme.FG_PRIMARY,
                 font=theme.FONT_H2,
             )
             cv.create_text(
                 cw / 2.0,
                 ch / 2.0 + 16,
-                text="Sol panelden görsel/klasör ekleyin veya dosyaları doğrudan pencereye sürükleyin.",
+                text=tr("Sol panelden görsel/klasör ekleyin veya dosyaları doğrudan pencereye sürükleyin."),
                 fill=theme.FG_MUTED,
                 font=theme.FONT_SMALL,
             )
@@ -1618,10 +1619,10 @@ class PdfToolsView(tk.Frame):
         orig_w, orig_h = self._img_preview_orig_size
         pw, ph, dx, dy, dw, dh, was_capped = compute_image_page_layout(orig_w, orig_h, self._img_preview_dpi, cfg)
 
-        self.preview_title_lbl.config(text=f"Sayfa {idx + 1}: {os.path.basename(path)}")
+        self.preview_title_lbl.config(text=tr(f"Sayfa {idx + 1}: {os.path.basename(path)}"))
         self.page_nav_lbl.config(text=f"{idx + 1} / {len(self._img_files)}")
         cap_tag = " • A4 sınırlı" if was_capped else ""
-        self.preview_dim_lbl.config(text=f"Sayfa: {pw:.1f} × {ph:.1f} mm{cap_tag}")
+        self.preview_dim_lbl.config(text=tr(f"Sayfa: {pw:.1f} × {ph:.1f} mm{cap_tag}"))
 
         # Draw crisp white paper proportional to (pw, ph) mm
         pad = 36

@@ -11,6 +11,7 @@ all_hidden = (
         'PIL._tkinter_finder',
         'pypdf',
         'fpdf',
+        'core.i18n',
         'views.home_hub',
         'views.proxy_maker',
         'views.box_designer',
