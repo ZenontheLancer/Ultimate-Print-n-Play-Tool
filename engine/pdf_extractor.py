@@ -41,6 +41,7 @@ class ExtractedImageItem:
     raw_bytes: bytes
     preview_pil: Image.Image  # downscaled <= 240px RGB preview for fast gallery UI
     selected: bool = True
+    source_name: str = ""     # basename of originating PDF (shown in multi-PDF mode)
 
 
 @dataclass
@@ -139,6 +140,7 @@ def scan_embedded_images(
 
     by_hash: dict[str, ExtractedImageItem] = {}
     items: list[ExtractedImageItem] = []
+    src_name = os.path.basename(pdf_path)
 
     for step, p_idx in enumerate(target_pages, start=1):
         if not (0 <= p_idx < total_pages):
@@ -182,6 +184,7 @@ def scan_embedded_images(
                     raw_bytes=raw,
                     preview_pil=prev,
                     selected=True,
+                    source_name=src_name,
                 )
                 items.append(item)
                 if deduplicate:
@@ -191,6 +194,91 @@ def scan_embedded_images(
 
         if on_progress:
             on_progress(step, max(1, len(target_pages)))
+
+    return items
+
+
+def scan_embedded_images_multi(
+    pdf_paths: list[str],
+    page_mode: str = "all",
+    custom_expr: str = "",
+    min_dim_px: int = 64,
+    deduplicate: bool = True,
+    on_progress: Optional[Callable[[int, int], None]] = None,
+) -> list[ExtractedImageItem]:
+    """Extract embedded images across multiple PDFs with cross-file deduplication & usage counting."""
+    valid_paths = [p for p in pdf_paths if p and os.path.isfile(p)]
+    if not valid_paths:
+        return []
+
+    work_plan: list[tuple[str, PdfReader, list[int]]] = []
+    total_pages_all = 0
+    for path in valid_paths:
+        reader = PdfReader(path)
+        pages = parse_page_selection(page_mode, custom_expr, len(reader.pages))
+        work_plan.append((path, reader, pages))
+        total_pages_all += len(pages)
+
+    total_steps = max(1, total_pages_all)
+    done_steps = 0
+    by_hash: dict[str, ExtractedImageItem] = {}
+    items: list[ExtractedImageItem] = []
+
+    for path, reader, target_pages in work_plan:
+        src_name = os.path.basename(path)
+        total_pages = len(reader.pages)
+        for p_idx in target_pages:
+            if 0 <= p_idx < total_pages:
+                page = reader.pages[p_idx]
+                try:
+                    page_images = list(page.images)
+                except Exception:
+                    page_images = []
+
+                for img_file in page_images:
+                    try:
+                        raw = img_file.data
+                        if not raw:
+                            continue
+                        digest = hashlib.sha1(raw).hexdigest()
+                        if deduplicate and digest in by_hash:
+                            by_hash[digest].usage_count += 1
+                            continue
+
+                        with Image.open(io.BytesIO(raw)) as pil:
+                            w, h = pil.size
+                            if w < min_dim_px or h < min_dim_px:
+                                continue
+                            prev = pil.convert("RGB")
+                            prev.thumbnail((220, 220), Image.LANCZOS)
+
+                        _, ext = os.path.splitext(img_file.name or "")
+                        ext = ext.lower() if ext else ".png"
+                        if ext not in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"):
+                            ext = ".png"
+
+                        item = ExtractedImageItem(
+                            uid=f"{digest[:10]}_{len(items)}",
+                            index=len(items) + 1,
+                            width=w,
+                            height=h,
+                            ext=ext,
+                            usage_count=1,
+                            first_page=p_idx + 1,
+                            raw_bytes=raw,
+                            preview_pil=prev,
+                            selected=True,
+                            source_name=src_name,
+                        )
+                        items.append(item)
+                        if deduplicate:
+                            by_hash[digest] = item
+                    except Exception:
+                        continue
+
+            done_steps += 1
+            if on_progress:
+                on_progress(done_steps, total_steps)
 
     return items
 
@@ -267,6 +355,7 @@ def export_pdf_grid_cards(
     auto_skip_empty: bool = True,
     skipped_slots: Optional[set[int]] = None,
     on_progress: Optional[Callable[[int, int, str], None]] = None,
+    start_seq: int = 1,
 ) -> GridRipResult:
     """Render each selected PDF page at target DPI and slice cards using fractional cut lines."""
     os.makedirs(output_dir, exist_ok=True)
@@ -279,7 +368,7 @@ def export_pdf_grid_cards(
         return result
 
     doc = pdfium.PdfDocument(pdf_path)
-    seq_num = 1
+    seq_num = max(1, int(start_seq))
     try:
         total_pages = len(page_indices)
         for p_step, p_idx in enumerate(page_indices, start=1):
@@ -337,3 +426,80 @@ def export_pdf_grid_cards(
         doc.close()
 
     return result
+
+
+def export_pdf_grid_cards_multi(
+    pdf_paths: list[str],
+    page_mode: str,
+    custom_expr: str,
+    output_dir: str,
+    dpi: int,
+    rows: int,
+    cols: int,
+    x_fracs: list[float],
+    y_fracs: list[float],
+    trim_x_frac: float = 0.0,
+    trim_y_frac: float = 0.0,
+    output_format: str = "PNG",
+    quality: int = 92,
+    prefix: str = "",
+    auto_skip_empty: bool = True,
+    skipped_slots: Optional[set[int]] = None,
+    on_progress: Optional[Callable[[int, int, str], None]] = None,
+) -> GridRipResult:
+    """Batch-slice card grids across multiple PDFs with continuous non-colliding numbering."""
+    valid_paths = [p for p in pdf_paths if p and os.path.isfile(p)]
+    agg = GridRipResult()
+    if not valid_paths:
+        return agg
+
+    plan: list[tuple[str, list[int]]] = []
+    total_pages_all = 0
+    for p in valid_paths:
+        cnt, _ = get_pdf_page_info(p)
+        pages = parse_page_selection(page_mode, custom_expr, cnt)
+        plan.append((p, pages))
+        total_pages_all += len(pages)
+
+    total_steps = max(1, total_pages_all)
+    completed_pages = 0
+    next_seq = 1
+    n_files = len(plan)
+
+    for f_idx, (pdf_path, pages) in enumerate(plan, start=1):
+        fname = os.path.basename(pdf_path)
+        if not pages:
+            continue
+
+        def _file_progress(d: int, _t: int, msg: str, base=completed_pages, fi=f_idx, fn=fname) -> None:
+            if on_progress:
+                tag = f"[{fi}/{n_files}] {fn} — " if n_files > 1 else ""
+                on_progress(base + d, total_steps, f"{tag}{msg}")
+
+        res = export_pdf_grid_cards(
+            pdf_path,
+            pages,
+            output_dir,
+            dpi=dpi,
+            rows=rows,
+            cols=cols,
+            x_fracs=x_fracs,
+            y_fracs=y_fracs,
+            trim_x_frac=trim_x_frac,
+            trim_y_frac=trim_y_frac,
+            output_format=output_format,
+            quality=quality,
+            prefix=prefix,
+            auto_skip_empty=auto_skip_empty,
+            skipped_slots=skipped_slots,
+            on_progress=_file_progress,
+            start_seq=next_seq,
+        )
+        agg.saved_count += res.saved_count
+        agg.skipped_count += res.skipped_count
+        agg.output_files.extend(res.output_files)
+        agg.errors.extend(res.errors)
+        next_seq += res.saved_count
+        completed_pages += len(pages)
+
+    return agg

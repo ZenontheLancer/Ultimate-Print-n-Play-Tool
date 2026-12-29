@@ -707,6 +707,58 @@ class TestPdfExtractor(unittest.TestCase):
             self.assertEqual(res.skipped_count, 3)
             self.assertEqual(len(res.errors), 0)
 
+    def test_multi_pdf_embedded_and_grid_ripping(self):
+        from engine.pdf_extractor import export_pdf_grid_cards_multi, scan_embedded_images_multi
+
+        with tempfile.TemporaryDirectory() as td:
+            img_a = os.path.join(td, "cardA.jpg")
+            img_b = os.path.join(td, "cardB.jpg")
+            img_c = os.path.join(td, "cardC.jpg")
+            for p, col in ((img_a, (30, 110, 210)), (img_b, (190, 40, 90)), (img_c, (40, 180, 95))):
+                im = Image.new("RGB", (180, 250), col)
+                ImageDraw.Draw(im).rectangle([25, 25, 155, 225], fill=(240, 235, 220))
+                im.save(p, quality=92)
+
+            pdf1 = os.path.join(td, "pack_1.pdf")
+            p1 = create_pdf(210.0, 297.0, "A4", "P")
+            p1.add_page()
+            p1.image(img_a, x=20, y=20, w=80, h=110)
+            p1.image(img_b, x=110, y=20, w=80, h=110)
+            p1.output(pdf1)
+
+            pdf2 = os.path.join(td, "pack_2.pdf")
+            p2 = create_pdf(210.0, 297.0, "A4", "P")
+            p2.add_page()
+            p2.image(img_b, x=20, y=20, w=80, h=110)   # duplicate across PDFs!
+            p2.image(img_c, x=110, y=20, w=80, h=110)
+            p2.output(pdf2)
+
+            # Multi-PDF lossless embedded scan merges cardB across pack_1 & pack_2 -> 3 unique images!
+            items = scan_embedded_images_multi([pdf1, pdf2], page_mode="all", min_dim_px=50, deduplicate=True)
+            self.assertEqual(len(items), 3)
+            self.assertEqual(sorted(it.usage_count for it in items), [1, 1, 2])
+            self.assertEqual(items[0].source_name, "pack_1.pdf")
+
+            # Multi-PDF grid ripper produces 4 continuous non-colliding files (2 from pdf1 + 2 from pdf2)
+            out_grid = os.path.join(td, "multi_grid_out")
+            res = export_pdf_grid_cards_multi(
+                [pdf1, pdf2],
+                page_mode="all",
+                custom_expr="",
+                output_dir=out_grid,
+                dpi=100,
+                rows=2,
+                cols=2,
+                x_fracs=[20 / 210, 105 / 210, 190 / 210],
+                y_fracs=[20 / 297, 135 / 297, 250 / 297],
+                prefix="card_",
+                auto_skip_empty=True,
+            )
+            self.assertEqual(res.saved_count, 4)
+            self.assertEqual(res.skipped_count, 4)
+            self.assertEqual(len(set(res.output_files)), 4)
+            self.assertEqual(len(res.errors), 0)
+
 
 class TestPdfTools(unittest.TestCase):
     def test_duplex_calibration_pdf_generation(self):

@@ -440,7 +440,12 @@ TR_TO_EN: dict[str, str] = {
 
     # Module 4: PDF Card & Image Extractor
     "Kaynak PnP PDF dosyası": "Source PnP PDF File",
+    "Kaynak PnP PDF dosyaları": "Source PnP PDF Files",
+    "Çoklu seçim & sürükle-bırak": "Multi-select & drag-drop",
+    "+ PDF Ekle…": "+ Add PDFs…",
     "PDF seçilmedi (sürükle-bırak desteklenir)": "No PDF selected (drag & drop supported)",
+    "PDF seçilmedi (birden fazla PDF veya klasör sürükleyebilirsiniz)": "No PDF selected (drop multiple PDFs or a folder)",
+    "Hazır — bir veya birden fazla PnP PDF seçin / pencereye sürükleyin.": "Ready — add one or multiple PnP PDFs or drag & drop them here.",
     "1. Gömülü Görsel Çıkar (Kayıpsız)": "1. Embedded Images (Lossless)",
     "2. Izgarayla Kart Kes (Letter → A4)": "2. Grid Card Slicer (Letter → A4)",
     "Tarama ve filtre": "Scan & Filter",

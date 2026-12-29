@@ -11,6 +11,7 @@ Two integrated tabs:
 from __future__ import annotations
 
 import os
+import re
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -19,12 +20,18 @@ from typing import Optional
 from PIL import Image, ImageTk
 
 from core import theme
+from core.i18n import tr
+
+
+def _nat_sort_key(text: str) -> list:
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
 from core.widgets import (
     Segmented,
     Switch,
     make_btn,
     make_card_section,
     make_field_label,
+    make_listbox,
     make_row,
     make_scrollable_frame,
     number_stepper,
@@ -32,12 +39,12 @@ from core.widgets import (
 )
 from engine.pdf_extractor import (
     ExtractedImageItem,
-    export_pdf_grid_cards,
+    export_pdf_grid_cards_multi,
     get_pdf_page_info,
     parse_page_selection,
     render_pdf_page,
     save_embedded_images,
-    scan_embedded_images,
+    scan_embedded_images_multi,
 )
 from engine.sheet_splitter import EXPORT_FORMATS
 
@@ -49,12 +56,15 @@ class PdfExtractorView(tk.Frame):
         super().__init__(parent, bg=theme.BG_MAIN)
         self.app_shell = app_shell
 
-        # ── Shared PDF State ─────────────────────────────────────────────────
+        # ── Shared PDF State (supports 1 or many PDFs) ─────────────────────
         self.pdf_path_var = tk.StringVar(value="")
         self.output_dir_var = tk.StringVar(value="")
+        self._pdf_entries: list[dict] = []  # [{"path": str, "pages": int, "sizes": list}]
+        self._active_pdf_idx: int = -1
         self._page_count: int = 0
         self._page_sizes: list[tuple[float, float]] = []
         self._last_export_dir: Optional[str] = None
+        self._auto_out_dir: str = ""
 
         # Mode A (Embedded) state
         self.emb_page_mode = tk.StringVar(value="all")
@@ -96,10 +106,17 @@ class PdfExtractorView(tk.Frame):
         self._bind_grid_traces()
 
     def handle_file_drop(self, paths: list[str]) -> None:
+        pdfs: list[str] = []
         for p in paths:
-            if p.lower().endswith(".pdf") and os.path.isfile(p):
-                self._load_pdf(p)
-                return
+            if os.path.isdir(p):
+                for fn in sorted(os.listdir(p), key=_nat_sort_key):
+                    fp = os.path.join(p, fn)
+                    if os.path.isfile(fp) and fn.lower().endswith(".pdf"):
+                        pdfs.append(fp)
+            elif os.path.isfile(p) and p.lower().endswith(".pdf"):
+                pdfs.append(p)
+        if pdfs:
+            self._add_pdfs(pdfs)
 
     # ══════════════════════════════════════════════════════════════════════
     #  UI Construction
@@ -114,17 +131,33 @@ class PdfExtractorView(tk.Frame):
         self.left_frame = tk.Frame(self.paned, bg=theme.BG_MAIN)
         self.paned.add(self.left_frame, minsize=430, width=465)
 
-        # Shared PDF File Picker Card
-        sec_file = make_card_section(self.left_frame, "Kaynak PnP PDF dosyası")
-        r_pdf = tk.Frame(sec_file, bg=theme.BG_SURFACE)
-        r_pdf.pack(fill="x")
-        ent = tk.Entry(r_pdf, textvariable=self.pdf_path_var, state="readonly")
-        style_entry(ent)
-        ent.configure(readonlybackground=theme.BG_INPUT)
-        ent.pack(side="left", fill="x", expand=True, ipady=5)
-        make_btn(r_pdf, "PDF seç…", self._browse_pdf, kind="primary").pack(side="left", padx=(8, 0))
+        # Shared Multi-PDF File Picker Card
+        sec_file = make_card_section(self.left_frame, "Kaynak PnP PDF dosyaları", hint="Çoklu seçim & sürükle-bırak")
+        btn_row = tk.Frame(sec_file, bg=theme.BG_SURFACE)
+        btn_row.pack(fill="x", pady=(0, 6))
+        make_btn(btn_row, "+ PDF Ekle…", self._browse_pdfs, kind="primary", font=theme.FONT_SMALL, pady=4, padx=10).pack(
+            side="left"
+        )
+        make_btn(btn_row, "+ Klasör", self._browse_pdf_folder, font=theme.FONT_SMALL, pady=4, padx=8).pack(
+            side="left", padx=(6, 0)
+        )
+        make_btn(btn_row, "Temizle", self._clear_pdfs, kind="danger", font=theme.FONT_SMALL, pady=4, padx=8).pack(
+            side="right"
+        )
+        make_btn(btn_row, "Kaldır", self._remove_selected_pdf, font=theme.FONT_SMALL, pady=4, padx=8).pack(
+            side="right", padx=(0, 6)
+        )
+
+        lb_wrap, self.pdf_listbox = make_listbox(sec_file, height=3)
+        lb_wrap.pack(fill="x")
+        self.pdf_listbox.bind("<<ListboxSelect>>", self._on_pdf_listbox_select)
+
         self.lbl_pdf_meta = tk.Label(
-            sec_file, text="PDF seçilmedi (sürükle-bırak desteklenir)", font=theme.FONT_SMALL, bg=theme.BG_SURFACE, fg=theme.FG_MUTED
+            sec_file,
+            text=tr("PDF seçilmedi (birden fazla PDF veya klasör sürükleyebilirsiniz)"),
+            font=theme.FONT_SMALL,
+            bg=theme.BG_SURFACE,
+            fg=theme.FG_MUTED,
         )
         self.lbl_pdf_meta.pack(anchor="w", pady=(5, 0))
 
@@ -154,7 +187,12 @@ class PdfExtractorView(tk.Frame):
         self.progress = ttk.Progressbar(dock, mode="determinate", style="Studio.Horizontal.TProgressbar")
         self.progress.pack(fill="x", pady=(2, 4))
         self.lbl_status = tk.Label(
-            dock, text="Hazır — bir PnP PDF dosyası seçin veya pencereye sürükleyin.", font=theme.FONT_SMALL, bg=theme.BG_SURFACE, fg=theme.FG_MUTED, anchor="w"
+            dock,
+            text=tr("Hazır — bir veya birden fazla PnP PDF seçin / pencereye sürükleyin."),
+            font=theme.FONT_SMALL,
+            bg=theme.BG_SURFACE,
+            fg=theme.FG_MUTED,
+            anchor="w",
         )
         self.lbl_status.pack(fill="x")
 
@@ -381,12 +419,29 @@ class PdfExtractorView(tk.Frame):
         return False
 
     # ══════════════════════════════════════════════════════════════════════
-    #  PDF Loading & Mode A (Embedded Images)
+    #  PDF Loading (Single & Multi-PDF) & Mode A (Embedded Images)
     # ══════════════════════════════════════════════════════════════════════
-    def _browse_pdf(self) -> None:
-        path = filedialog.askopenfilename(title="PnP PDF Seçin", filetypes=[("PDF Dosyası", "*.pdf")])
-        if path:
-            self._load_pdf(path)
+    def _browse_pdfs(self) -> None:
+        paths = filedialog.askopenfilenames(
+            title="PnP PDF Dosyalarını Seçin",
+            filetypes=[("PDF Dosyası", "*.pdf")],
+        )
+        if paths:
+            self._add_pdfs(list(paths))
+
+    def _browse_pdf_folder(self) -> None:
+        folder = filedialog.askdirectory(title="PDF Klasörü Seçin")
+        if not folder or not os.path.isdir(folder):
+            return
+        pdfs = [
+            os.path.join(folder, fn)
+            for fn in sorted(os.listdir(folder), key=_nat_sort_key)
+            if os.path.isfile(os.path.join(folder, fn)) and fn.lower().endswith(".pdf")
+        ]
+        if not pdfs:
+            messagebox.showinfo("Bilgi", "Seçilen klasörde PDF dosyası bulunamadı.")
+            return
+        self._add_pdfs(pdfs)
 
     def _browse_out_dir(self) -> None:
         d = filedialog.askdirectory(title="Çıktı Klasörünü Seçin")
@@ -394,41 +449,139 @@ class PdfExtractorView(tk.Frame):
             self.output_dir_var.set(d)
 
     def _load_pdf(self, path: str) -> None:
-        self.pdf_path_var.set(path)
-        stem = os.path.splitext(os.path.basename(path))[0]
-        self.output_dir_var.set(os.path.join(os.path.dirname(os.path.abspath(path)), f"{stem}_extracted"))
-        try:
-            count, sizes = get_pdf_page_info(path)
-            self._page_count = count
-            self._page_sizes = sizes
-            s0 = f"{sizes[0][0]:.0f}×{sizes[0][1]:.0f} mm" if sizes else "–"
-            self.lbl_pdf_meta.config(text=f"{os.path.basename(path)}  •  {count} sayfa  •  Sayfa 1: {s0}")
-            self._preview_page_idx = 0
-            self._preview_pil = None
-            self._skipped_slots.clear()
+        """Backward-compatible single PDF loader (adds to list & selects it)."""
+        self._add_pdfs([path])
+
+    def _add_pdfs(self, paths: list[str]) -> None:
+        existing = {os.path.normcase(os.path.abspath(e["path"])) for e in self._pdf_entries}
+        added_idx: Optional[int] = None
+        added_count = 0
+        errors: list[str] = []
+
+        for p in paths:
+            if not p or not os.path.isfile(p):
+                continue
+            norm = os.path.normcase(os.path.abspath(p))
+            if norm in existing:
+                continue
+            try:
+                count, sizes = get_pdf_page_info(p)
+                self._pdf_entries.append({"path": p, "pages": count, "sizes": sizes})
+                existing.add(norm)
+                if added_idx is None:
+                    added_idx = len(self._pdf_entries) - 1
+                added_count += 1
+            except Exception as e:
+                errors.append(f"{os.path.basename(p)}: {e}")
+
+        if added_count > 0:
+            # Auto-set default output folder if untouched by user
+            cur_out = self.output_dir_var.get().strip()
+            if not cur_out or cur_out == self._auto_out_dir:
+                first_p = self._pdf_entries[0]["path"]
+                stem = os.path.splitext(os.path.basename(first_p))[0]
+                suffix = "_batch_extracted" if len(self._pdf_entries) > 1 else "_extracted"
+                self._auto_out_dir = os.path.join(os.path.dirname(os.path.abspath(first_p)), f"{stem}{suffix}")
+                self.output_dir_var.set(self._auto_out_dir)
+
+            self._refresh_pdf_listbox(select_idx=added_idx if self._active_pdf_idx < 0 else self._active_pdf_idx)
+            total_pg = sum(e["pages"] for e in self._pdf_entries)
+            self.lbl_status.config(
+                text=f"{len(self._pdf_entries)} PDF yüklendi (toplam {total_pg} sayfa). Taramak veya kesmek için butona basın."
+            )
+
+        if errors:
+            messagebox.showerror("Hata", "Bazı PDF'ler okunamadı:\n" + "\n".join(errors[:5]))
+
+    def _remove_selected_pdf(self) -> None:
+        sel = self.pdf_listbox.curselection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if 0 <= idx < len(self._pdf_entries):
+            self._pdf_entries.pop(idx)
+            nxt = min(idx, len(self._pdf_entries) - 1)
+            self._refresh_pdf_listbox(select_idx=nxt)
+
+    def _clear_pdfs(self) -> None:
+        self._pdf_entries.clear()
+        self._active_pdf_idx = -1
+        self.pdf_path_var.set("")
+        self._page_count = 0
+        self._page_sizes = []
+        self._preview_pil = None
+        self._preview_page_idx = 0
+        self._refresh_pdf_listbox(select_idx=-1)
+        self.grid_cv.delete("all")
+        self.lbl_grid_pg.config(text=tr("Sayfa 0 / 0"))
+
+    def _refresh_pdf_listbox(self, select_idx: int = -1) -> None:
+        self.pdf_listbox.delete(0, tk.END)
+        for i, entry in enumerate(self._pdf_entries, start=1):
+            fname = os.path.basename(entry["path"])
+            self.pdf_listbox.insert(tk.END, f"{i}. {fname}  ({entry['pages']} s.)")
+        if self._pdf_entries:
+            idx = max(0, min(len(self._pdf_entries) - 1, select_idx if select_idx >= 0 else 0))
+            self.pdf_listbox.selection_clear(0, tk.END)
+            self.pdf_listbox.selection_set(idx)
+            self.pdf_listbox.see(idx)
+            self._select_active_pdf(idx)
+        else:
+            self._active_pdf_idx = -1
+            self.pdf_path_var.set("")
+            self._page_count = 0
+            self._page_sizes = []
+            self.lbl_pdf_meta.config(text=tr("PDF seçilmedi (birden fazla PDF veya klasör sürükleyebilirsiniz)"))
+
+    def _on_pdf_listbox_select(self, _e=None) -> None:
+        sel = self.pdf_listbox.curselection()
+        if sel:
+            self._select_active_pdf(int(sel[0]))
+
+    def _select_active_pdf(self, idx: int) -> None:
+        if not (0 <= idx < len(self._pdf_entries)):
+            return
+        entry = self._pdf_entries[idx]
+        self._active_pdf_idx = idx
+        self.pdf_path_var.set(entry["path"])
+        self._page_count = entry["pages"]
+        self._page_sizes = entry["sizes"]
+        sizes = entry["sizes"]
+        s0 = f"{sizes[0][0]:.0f}×{sizes[0][1]:.0f} mm" if sizes else "–"
+        fname = os.path.basename(entry["path"])
+        if len(self._pdf_entries) == 1:
+            self.lbl_pdf_meta.config(text=f"{fname}  •  {entry['pages']} sayfa  •  Sayfa 1: {s0}")
+        else:
+            total_pg = sum(e["pages"] for e in self._pdf_entries)
+            self.lbl_pdf_meta.config(
+                text=f"{len(self._pdf_entries)} PDF  •  Toplam {total_pg} sayfa  •  Önizleme: {fname} ({s0})"
+            )
+        self._preview_page_idx = 0
+        self._preview_pil = None
+        if not self._has_custom_fracs:
             self._reset_grid_fracs()
-            if self.notebook.index("current") == 1:
-                self._load_grid_preview_page(0)
-            self.lbl_status.config(text=f"PDF yüklendi ({count} sayfa). Taramak veya kesmek için butona basın.")
-        except Exception as e:
-            messagebox.showerror("Hata", f"PDF okunamadı:\n{e}")
+        if self.notebook.index("current") == 1:
+            self._load_grid_preview_page(0)
 
     def _scan_embedded_thread(self) -> None:
-        pdf_path = self.pdf_path_var.get().strip()
-        if not pdf_path or not os.path.isfile(pdf_path):
-            messagebox.showwarning("Eksik", "Önce bir PDF dosyası seçin.")
+        pdf_paths = [e["path"] for e in self._pdf_entries if os.path.isfile(e["path"])]
+        if not pdf_paths:
+            messagebox.showwarning("Eksik", "Önce en az bir PDF dosyası ekleyin.")
             return
-        pages = parse_page_selection(self.emb_page_mode.get(), self.emb_page_custom.get(), self._page_count)
+        page_mode = self.emb_page_mode.get()
+        custom_expr = self.emb_page_custom.get()
         min_px = self.emb_min_px.get()
         dedup = self.emb_dedup.get()
+        total_est = sum(len(parse_page_selection(page_mode, custom_expr, e["pages"])) for e in self._pdf_entries)
         self.btn_scan_emb.config(state="disabled", text="Taranıyor...")
-        self.progress.config(maximum=max(1, len(pages)), value=0)
+        self.progress.config(maximum=max(1, total_est), value=0)
 
         def _worker():
             try:
-                items = scan_embedded_images(
-                    pdf_path,
-                    page_indices=pages,
+                items = scan_embedded_images_multi(
+                    pdf_paths,
+                    page_mode=page_mode,
+                    custom_expr=custom_expr,
                     min_dim_px=min_px,
                     deduplicate=dedup,
                     on_progress=lambda d, t: self.after(
@@ -499,9 +652,15 @@ class PdfExtractorView(tk.Frame):
                 bg=theme.BG_SURFACE,
                 fg=theme.FG_PRIMARY,
             ).pack()
+            multi_src = len(self._pdf_entries) > 1 and it.source_name
+            sub_txt = (
+                f"{it.source_name[:16]} • S.{it.first_page} • {it.ext.upper().lstrip('.')}"
+                if multi_src
+                else f"Sayfa {it.first_page} • {it.ext.upper().lstrip('.')}"
+            )
             tk.Label(
                 card,
-                text=f"Sayfa {it.first_page} • {it.ext.upper().lstrip('.')}",
+                text=sub_txt,
                 font=theme.FONT_SMALL,
                 bg=theme.BG_SURFACE,
                 fg=theme.FG_MUTED,
@@ -725,16 +884,18 @@ class PdfExtractorView(tk.Frame):
                         return
 
     def _run_grid_rip_thread(self) -> None:
-        pdf_path = self.pdf_path_var.get().strip()
+        pdf_paths = [e["path"] for e in self._pdf_entries if os.path.isfile(e["path"])]
         out_dir = self.output_dir_var.get().strip()
-        if not pdf_path or not os.path.isfile(pdf_path):
-            messagebox.showwarning("Eksik", "Önce bir PDF seçin.")
+        if not pdf_paths:
+            messagebox.showwarning("Eksik", "Önce en az bir PDF seçin.")
             return
         if not out_dir:
             messagebox.showwarning("Eksik", "Çıktı klasörü seçin.")
             return
-        pages = parse_page_selection(self.grid_page_mode.get(), self.grid_page_custom.get(), self._page_count)
-        if not pages:
+        page_mode = self.grid_page_mode.get()
+        custom_expr = self.grid_page_custom.get()
+        total_pages = sum(len(parse_page_selection(page_mode, custom_expr, e["pages"])) for e in self._pdf_entries)
+        if total_pages <= 0:
             messagebox.showwarning("Uyarı", "Seçili sayfa aralığında geçerli sayfa yok.")
             return
 
@@ -752,14 +913,15 @@ class PdfExtractorView(tk.Frame):
         skips = set(self._skipped_slots)
 
         self.btn_run_grid.config(state="disabled", text="Kesiliyor...")
-        self.progress.config(maximum=max(1, len(pages)), value=0)
+        self.progress.config(maximum=max(1, total_pages), value=0)
 
         def _worker():
             try:
-                res = export_pdf_grid_cards(
-                    pdf_path,
-                    pages,
-                    out_dir,
+                res = export_pdf_grid_cards_multi(
+                    pdf_paths,
+                    page_mode=page_mode,
+                    custom_expr=custom_expr,
+                    output_dir=out_dir,
                     dpi=dpi,
                     rows=rows,
                     cols=cols,
