@@ -1161,6 +1161,68 @@ class TestFaz3Features(unittest.TestCase):
         finally:
             set_lang(orig)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only WM_DROPFILES hook test")
+    def test_win32_wm_dropfiles_in_mainloop_no_gil_crash(self):
+        import subprocess
+
+        script = r"""
+import ctypes, os, struct, sys, tempfile, threading, time, tkinter as tk
+from ctypes import wintypes
+sys.path.insert(0, %r)
+from core.dnd import enable_window_file_drop
+
+k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+u32 = ctypes.WinDLL('user32', use_last_error=True)
+k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+k32.GlobalAlloc.restype = wintypes.HGLOBAL
+k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+k32.GlobalLock.restype = ctypes.c_void_p
+k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+u32.PostMessageW.restype = wintypes.BOOL
+u32.GetParent.argtypes = [wintypes.HWND]
+u32.GetParent.restype = wintypes.HWND
+
+def make_hdrop(paths):
+    header = struct.pack('<IiiiI', 20, 10, 10, 0, 1)
+    body = ('\0'.join(paths) + '\0\0').encode('utf-16le')
+    data = header + body
+    hmem = k32.GlobalAlloc(0x0042, len(data))
+    ptr = k32.GlobalLock(hmem)
+    ctypes.memmove(ptr, data, len(data))
+    k32.GlobalUnlock(hmem)
+    return hmem
+
+root = tk.Tk()
+root.geometry('200x150')
+received = []
+ok = enable_window_file_drop(root, lambda paths: (received.extend(paths), root.after(50, root.destroy())))
+assert ok, 'enable_window_file_drop returned False'
+root.update()
+hwnd = u32.GetParent(root.winfo_id()) or root.winfo_id()
+sample = os.path.join(tempfile.gettempdir(), 'pnp_drop_ğüşöç.png')
+
+def poster():
+    time.sleep(0.15)
+    u32.PostMessageW(hwnd, 0x0233, make_hdrop([sample]), 0)
+
+threading.Thread(target=poster, daemon=True).start()
+root.after(2000, root.destroy)
+root.mainloop()
+assert received == [sample], f'Unexpected received paths: {received!r}'
+print('DND_MAINLOOP_OK')
+""" % (
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"DnD subprocess crashed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}")
+        self.assertIn("DND_MAINLOOP_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
