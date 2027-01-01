@@ -32,6 +32,7 @@ from core.image_utils import (
     add_card_border,
     adjust_print_brightness_gamma,
     estimate_image_dpi,
+    rotate_image_cw,
     whiten_card_corners,
 )
 from core.pdf_utils import (
@@ -258,11 +259,23 @@ def compute_outer_corner_cut_segments(
 
 
 class CardTile:
-    """Single card tile in the gallery: shows cyan crop marks & magenta count badge when selected."""
+    """Single card tile in the gallery: shows cyan crop marks, magenta count badge, and 90° rotate button."""
 
-    def __init__(self, parent: tk.Misc, photo: ImageTk.PhotoImage, name: str, on_add, on_remove, bg: str = theme.BG_PANEL):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        photo: ImageTk.PhotoImage,
+        name: str,
+        on_add,
+        on_remove,
+        on_rotate=None,
+        rotation_deg: int = 0,
+        bg: str = theme.BG_PANEL,
+    ):
         self.name, self.photo, self.count, self.hover = name, photo, 0, False
+        self.rotation_deg = int(rotation_deg) % 360
         self.pw, self.ph = photo.width(), photo.height()
+        self._bg = bg
         M = TILE_M
         self.frame = tk.Frame(parent, bg=bg)
         self.cv = tk.Canvas(
@@ -278,23 +291,76 @@ class CardTile:
         self.back_img = None
         self.badge_img = None
         self.back_id = self.cv.create_image(M - 4, M - 4, anchor="nw")
-        self.cv.create_image(M, M, image=photo, anchor="nw")
-        short = name if len(name) <= 18 else name[:17] + "…"
+        self.img_id = self.cv.create_image(M, M, image=photo, anchor="nw")
+
+        footer = tk.Frame(self.frame, bg=bg)
+        footer.pack(fill="x", padx=4, pady=(0, 4))
+
+        short = name if len(name) <= 15 else name[:14] + "…"
         self.lbl = tk.Label(
-            self.frame,
+            footer,
             text=short,
             font=theme.FONT_SMALL,
             bg=bg,
             fg=theme.FG_MUTED,
-            wraplength=self.pw + 8,
+            anchor="w",
         )
-        self.lbl.pack(pady=(0, 4))
+        self.lbl.pack(side="left", fill="x", expand=True)
+
+        self.rot_btn = tk.Label(
+            footer,
+            text="↻",
+            font=theme.FONT_SMALL,
+            bg=theme.BG_SURFACE,
+            fg=theme.FG_MUTED,
+            padx=5,
+            pady=1,
+            highlightbackground=theme.BORDER_COLOR,
+            highlightthickness=1,
+            cursor="hand2",
+        )
+        self.rot_btn.pack(side="right", padx=(4, 0))
+        if on_rotate is not None:
+            self.rot_btn.bind("<Button-1>", lambda e: on_rotate(90))
+            self.rot_btn.bind("<Button-3>", lambda e: on_rotate(-90))
+        self.rot_btn.bind("<Enter>", lambda e: self._style_rot_btn(hover=True))
+        self.rot_btn.bind("<Leave>", lambda e: self._style_rot_btn(hover=False))
+
         self.cv.bind("<Enter>", lambda e: self._set_hover(True))
         self.cv.bind("<Leave>", lambda e: self._set_hover(False))
         self.cv.bind("<Button-1>", lambda e: on_add())
         self.cv.bind("<Double-Button-1>", lambda e: on_add())
         self.cv.bind("<Button-3>", lambda e: on_remove())
         self._paint()
+        self._style_rot_btn(hover=False)
+
+    def _style_rot_btn(self, hover: bool = False) -> None:
+        deg = self.rotation_deg
+        if deg:
+            self.rot_btn.config(
+                text=f"↻ {deg}°",
+                bg="#3A3114" if not hover else "#4B3F1A",
+                fg=theme.WARNING_AMBER,
+                highlightbackground=theme.WARNING_AMBER,
+            )
+        else:
+            self.rot_btn.config(
+                text="↻",
+                bg=theme.BTN_SEC_HOVER if hover else theme.BG_SURFACE,
+                fg=theme.FG_PRIMARY if hover else theme.FG_MUTED,
+                highlightbackground=theme.ACCENT_BLUE if hover else theme.BORDER_COLOR,
+            )
+
+    def update_photo(self, photo: ImageTk.PhotoImage, rotation_deg: int) -> None:
+        """Replace tile thumbnail in-place after rotating 90° without rebuilding the gallery."""
+        self.photo = photo
+        self.rotation_deg = int(rotation_deg) % 360
+        self.pw, self.ph = photo.width(), photo.height()
+        M = TILE_M
+        self.cv.config(width=self.pw + 2 * M, height=self.ph + 2 * M)
+        self.cv.itemconfig(self.img_id, image=photo)
+        self._paint()
+        self._style_rot_btn(hover=False)
 
     def _set_hover(self, v: bool) -> None:
         if self.hover != v:
@@ -363,6 +429,7 @@ class ProxyMakerView(tk.Frame):
         self.card_back_paths: list[str] = []
         self.default_back_index: int = -1
         self.card_back_map: dict[str, str] = {}
+        self.card_rotations: dict[str, int] = {}  # card_name -> clockwise degrees (90 | 180 | 270)
 
         self.current_folder_files: list[str] = []
         self.file_index: dict[str, str] = {}  # O(1) lookup: card_name -> full_path
@@ -549,7 +616,9 @@ class ProxyMakerView(tk.Frame):
                     self._image_dims_cache[fp] = dims
                 except Exception:
                     continue
-            eff = estimate_image_dpi(dims[0], dims[1], kw, kh)
+            rot_deg = self.card_rotations.get(name, 0)
+            dw, dh = (dims[1], dims[0]) if rot_deg in (90, 270) else dims
+            eff = estimate_image_dpi(dw, dh, kw, kh)
             if eff < min_dpi:
                 min_dpi = eff
             if eff < 200.0:
@@ -1230,6 +1299,17 @@ class ProxyMakerView(tk.Frame):
         lbl_only.pack(side="left", padx=(6, 0))
         lbl_only.bind("<Button-1>", lambda e: sw_only.toggle())
 
+        make_btn(
+            top_bar,
+            "↻ Sıfırla",
+            self._reset_all_rotations,
+            kind="ghost",
+            font=theme.FONT_SMALL,
+            pady=3,
+            padx=8,
+            radius=6,
+        ).pack(side="left", padx=(10, 0))
+
         zoom_box = tk.Frame(top_bar, bg=theme.BG_PANEL)
         zoom_box.pack(side="right")
         tk.Label(zoom_box, text="Önizleme boyutu", font=theme.FONT_SMALL, bg=theme.BG_PANEL, fg=theme.FG_MUTED).pack(
@@ -1493,6 +1573,7 @@ class ProxyMakerView(tk.Frame):
             "card_back_paths": self.card_back_paths,
             "default_back_index": self.default_back_index,
             "card_back_map": self.card_back_map,
+            "card_rotations": self.card_rotations,
             "card_list_text": self.text_input.get("1.0", tk.END).strip(),
         }
         try:
@@ -1552,8 +1633,15 @@ class ProxyMakerView(tk.Frame):
         if not (0 <= self.default_back_index < len(self.card_back_paths)):
             self.default_back_index = 0 if self.card_back_paths else -1
         self.card_back_map = {k: v for k, v in g("card_back_map", {}).items() if v in self.card_back_paths}
+        self.card_rotations = {
+            str(k): int(v) % 360
+            for k, v in g("card_rotations", {}).items()
+            if int(v) % 360 in (90, 180, 270)
+        }
         self._refresh_back_listbox()
         self._refresh_mapping_listbox()
+        if self.current_folder_files:
+            self._filter_gallery()
 
         card_list_text = g("card_list_text", None)
         if card_list_text is not None:
@@ -1802,15 +1890,20 @@ class ProxyMakerView(tk.Frame):
                 full_path = files[i]
                 row, col = divmod(i, max_cols)
                 try:
-                    photo = self.thumb_cache.get_photo(full_path, thumb_w, thumb_h, rounded=True)
-                    self.thumb_images.append(photo)
                     kart_adi = os.path.splitext(os.path.basename(full_path))[0]
+                    rot_deg = self.card_rotations.get(kart_adi, 0)
+                    photo = self.thumb_cache.get_photo(
+                        full_path, thumb_w, thumb_h, rounded=True, rotate_cw=rot_deg
+                    )
+                    self.thumb_images.append(photo)
                     tile = CardTile(
                         self.scrollable_frame,
                         photo,
                         kart_adi,
                         on_add=lambda k=kart_adi: self.kart_miktari_degistir(k, 1),
                         on_remove=lambda k=kart_adi: self.kart_miktari_degistir(k, -1),
+                        on_rotate=lambda delta, k=kart_adi: self.rotate_card(k, delta),
+                        rotation_deg=rot_deg,
                     )
                     tile.frame.grid(
                         row=row,
@@ -1848,6 +1941,52 @@ class ProxyMakerView(tk.Frame):
     # ══════════════════════════════════════════════════════════════════════
     #  Folder Scanning
     # ══════════════════════════════════════════════════════════════════════
+    def rotate_card(self, kart_adi: str, delta_deg: int = 90) -> int:
+        """Rotate a specific card in the gallery by delta_deg (default +90° CW) and update its tile."""
+        new_deg = (self.card_rotations.get(kart_adi, 0) + int(delta_deg)) % 360
+        if new_deg:
+            self.card_rotations[kart_adi] = new_deg
+        else:
+            self.card_rotations.pop(kart_adi, None)
+
+        tile = self.card_tiles.get(kart_adi)
+        fp = self.file_index.get(kart_adi)
+        if tile is not None and fp and os.path.isfile(fp):
+            thumb_w = int(DEFAULT_THUMB_W * self.thumb_scale.get())
+            thumb_h = int(DEFAULT_THUMB_H * self.thumb_scale.get())
+            try:
+                photo = self.thumb_cache.get_photo(fp, thumb_w, thumb_h, rounded=True, rotate_cw=new_deg)
+                self.thumb_images.append(photo)
+                tile.update_photo(photo, new_deg)
+                self.scrollable_frame.update_idletasks()
+                self.canvas.config(scrollregion=self.canvas.bbox("all"))
+            except Exception as e:
+                self.log_yaz(f"UYARI: '{kart_adi}' döndürülemedi: {e}")
+        self._schedule_stats_refresh()
+        return new_deg
+
+    def _reset_all_rotations(self) -> None:
+        if not self.card_rotations:
+            return
+        names = list(self.card_rotations.keys())
+        self.card_rotations.clear()
+        thumb_w = int(DEFAULT_THUMB_W * self.thumb_scale.get())
+        thumb_h = int(DEFAULT_THUMB_H * self.thumb_scale.get())
+        for kart_adi in names:
+            tile = self.card_tiles.get(kart_adi)
+            fp = self.file_index.get(kart_adi)
+            if tile is not None and fp and os.path.isfile(fp):
+                try:
+                    photo = self.thumb_cache.get_photo(fp, thumb_w, thumb_h, rounded=True, rotate_cw=0)
+                    self.thumb_images.append(photo)
+                    tile.update_photo(photo, 0)
+                except Exception:
+                    pass
+        self.scrollable_frame.update_idletasks()
+        self.canvas.config(scrollregion=self.canvas.bbox("all"))
+        self._schedule_stats_refresh()
+        self.log_yaz(f"{len(names)} kartın döndürme açısı sıfırlandı (0°).")
+
     def sec_klasor_ve_tara(self, path: Optional[str] = None, append: bool = False, clear_all: bool = False) -> None:
         if clear_all:
             self._render_gen += 1
@@ -1855,6 +1994,7 @@ class ProxyMakerView(tk.Frame):
             self.thumb_cache.clear_all()
             self.current_folder_files = []
             self.file_index.clear()
+            self.card_rotations.clear()
             self.images_path_display.set("Henüz klasör taranmadı.")
             self.log_yaz("Klasör listesi temizlendi.")
             self._start_chunked_gallery_render([])
@@ -1984,8 +2124,12 @@ class ProxyMakerView(tk.Frame):
             return None
         try:
             w_px, h_px = self._get_card_px()
+            rot_deg = self.card_rotations.get(kart_adi, 0)
             with Image.open(target_path) as raw:
-                img = raw.convert("RGB").resize((w_px, h_px), Image.LANCZOS)
+                img = raw.convert("RGB")
+                if rot_deg:
+                    img = rotate_image_cw(img, rot_deg)
+                img = img.resize((w_px, h_px), Image.LANCZOS)
             return self._apply_bleed_and_rounding(img, w_px, h_px)
         except Exception as e:
             self.log_yaz(f"HATA: {kart_adi} yüklenemedi: {e}")
@@ -2073,12 +2217,23 @@ class ProxyMakerView(tk.Frame):
         except Exception:
             bright_pct = 0.0
 
-        def _paste_card_thumb(src_path: Optional[str], rx1: int, ry1: int, rx2: int, ry2: int, label_fallback: str = "", rotate180: bool = False):
+        def _paste_card_thumb(
+            src_path: Optional[str],
+            rx1: int,
+            ry1: int,
+            rx2: int,
+            ry2: int,
+            label_fallback: str = "",
+            rotate180: bool = False,
+            rotate_cw: int = 0,
+        ):
             tw, th = max(1, rx2 - rx1), max(1, ry2 - ry1)
             thumb = None
             if src_path and os.path.isfile(src_path):
                 try:
                     orig = self.thumb_cache.get_preview(src_path)
+                    if rotate_cw:
+                        orig = rotate_image_cw(orig, rotate_cw)
                     thumb = orig.resize((tw, th), Image.LANCZOS)
                     if rotate180:
                         thumb = thumb.rotate(180)
@@ -2107,11 +2262,14 @@ class ProxyMakerView(tk.Frame):
                 c = cols - 1 - c
             ax = cx_off + c * (slot_w + gap)
             ay = cy_off + r * (slot_h + gap)
+            card_rot = self.card_rotations.get(kart_adi, 0)
 
             if is_gutterfold:
                 fx1, fy1 = round(ax * scale), round(ay * scale)
                 fx2, fy2 = round((ax + kart_w_mm) * scale), round((ay + kart_h_mm) * scale)
-                _paste_card_thumb(self.file_index.get(kart_adi), fx1, fy1, fx2, fy2, label_fallback=kart_adi)
+                _paste_card_thumb(
+                    self.file_index.get(kart_adi), fx1, fy1, fx2, fy2, label_fallback=kart_adi, rotate_cw=card_rot
+                )
 
                 back_path = self._get_back_for_card(kart_adi)
                 if gf_dir == "vertical":
@@ -2130,7 +2288,15 @@ class ProxyMakerView(tk.Frame):
                 x2 = round((ax + kart_w_mm + (gap if gap * scale < 1.0 else 0)) * scale)
                 y2 = round((ay + kart_h_mm + (gap if gap * scale < 1.0 else 0)) * scale)
                 src_path = self._get_back_for_card(kart_adi) if is_back else self.file_index.get(kart_adi)
-                _paste_card_thumb(src_path, x1, y1, x2, y2, label_fallback="" if is_back else kart_adi)
+                _paste_card_thumb(
+                    src_path,
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    label_fallback="" if is_back else kart_adi,
+                    rotate_cw=0 if is_back else card_rot,
+                )
 
         # Draw dashed cyan fold lines on Gutterfold preview
         for fx1, fy1, fx2, fy2 in fold_lines_px:
@@ -2430,18 +2596,22 @@ class ProxyMakerView(tk.Frame):
                 bright_pct = 0.0
             file_index_snap = dict(self.file_index)
             back_map_snap = {k: self._get_back_for_card(k) for k in set(kartlar)}
+            rotations_snap = dict(self.card_rotations)
 
-            def _load_face_base(src_path: str) -> Image.Image:
+            def _load_face_base(src_path: str, rotate_cw: int = 0) -> Image.Image:
                 with Image.open(src_path) as raw:
-                    im = raw.convert("RGB").resize((w_px, h_px), Image.LANCZOS)
+                    im = raw.convert("RGB")
+                    if rotate_cw:
+                        im = rotate_image_cw(im, rotate_cw)
+                    im = im.resize((w_px, h_px), Image.LANCZOS)
                 if abs(bright_pct) >= 0.5:
                     im = adjust_print_brightness_gamma(im, bright_pct)
                 if border_px > 0:
                     im = add_card_border(im, border_px, border_rgb)
                 return im
 
-            def _process_image_pure(src_path: str) -> Image.Image:
-                im = _load_face_base(src_path)
+            def _process_image_pure(src_path: str, rotate_cw: int = 0) -> Image.Image:
+                im = _load_face_base(src_path, rotate_cw=rotate_cw)
                 im = add_bleed(im, bleed_px, mode=bleed_mode)
                 if radius_px > 0:
                     im = whiten_card_corners(im, bleed_px, w_px, h_px, radius_px, ss=2)
@@ -2449,6 +2619,7 @@ class ProxyMakerView(tk.Frame):
 
             def build_front_tmp(idx_key: int, kart_adi: str) -> tuple[str, str, Optional[str]]:
                 target_path = file_index_snap.get(kart_adi)
+                rot_deg = rotations_snap.get(kart_adi, 0)
                 missing_note: Optional[str] = None
                 img: Optional[Image.Image] = None
 
@@ -2457,7 +2628,7 @@ class ProxyMakerView(tk.Frame):
                     front_im: Optional[Image.Image] = None
                     if target_path and os.path.isfile(target_path):
                         try:
-                            front_im = _load_face_base(target_path)
+                            front_im = _load_face_base(target_path, rotate_cw=rot_deg)
                         except Exception as e:
                             missing_note = f"HATA: {kart_adi} yüklenemedi: {e}"
                     if front_im is None:
@@ -2489,7 +2660,7 @@ class ProxyMakerView(tk.Frame):
                 else:
                     if target_path and os.path.isfile(target_path):
                         try:
-                            img = _process_image_pure(target_path)
+                            img = _process_image_pure(target_path, rotate_cw=rot_deg)
                         except Exception as e:
                             missing_note = f"HATA: {kart_adi} yüklenemedi: {e}"
                     if img is None:

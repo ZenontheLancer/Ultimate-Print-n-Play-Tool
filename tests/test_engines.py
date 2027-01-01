@@ -588,6 +588,8 @@ class TestGuiSmoke(unittest.TestCase):
                     app.switch_language(orig_lang)
         finally:
             root.destroy()
+            from core import widgets as _cw
+            _cw._RR_CACHE.clear()
 
 
 class TestFaz1CoreAndSettings(unittest.TestCase):
@@ -1320,6 +1322,81 @@ print('DND_MAINLOOP_OK')
         )
         self.assertEqual(proc.returncode, 0, msg=f"DnD subprocess crashed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}")
         self.assertIn("DND_MAINLOOP_OK", proc.stdout)
+
+    def test_proxy_card_rotation_90_gallery_and_pdf_export(self):
+        import tkinter as tk
+        from core.image_utils import rotate_image_cw
+        from main import UltimatePnPApp
+
+        # 1. Pure lossless clockwise rotation check (landscape 200x100: LEFT=RED, RIGHT=BLUE)
+        src = Image.new("RGB", (200, 100), (30, 80, 230))
+        ImageDraw.Draw(src).rectangle([0, 0, 99, 99], fill=(230, 30, 30))
+        rot90 = rotate_image_cw(src, 90)
+        self.assertEqual(rot90.size, (100, 200))
+        # After 90° CW: old LEFT (red) becomes TOP, old RIGHT (blue) becomes BOTTOM!
+        self.assertGreater(rot90.getpixel((50, 30))[0], 200)
+        self.assertGreater(rot90.getpixel((50, 170))[2], 200)
+        self.assertEqual(rotate_image_cw(rot90, 270).size, (200, 100))
+
+        # 2. End-to-end ProxyMakerView gallery rotation + real exported PDF pixel verification
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = UltimatePnPApp(root)
+            proxy = app.open_module("proxy")
+            root.update_idletasks()
+            with tempfile.TemporaryDirectory() as td:
+                card_path = os.path.join(td, "sideways.png")
+                src.save(card_path)
+                out_pdf = os.path.join(td, "rotated_cards.pdf")
+
+                proxy.current_folder_files = [card_path]
+                proxy.file_index = {"sideways": card_path}
+                proxy._start_chunked_gallery_render([card_path])
+                root.update_idletasks()
+
+                self.assertIn("sideways", proxy.card_tiles)
+                self.assertEqual(proxy.rotate_card("sideways", 90), 90)
+                self.assertEqual(proxy.card_rotations.get("sideways"), 90)
+                self.assertEqual(proxy.card_tiles["sideways"].rot_btn.cget("text"), "↻ 90°")
+
+                proxy.output_path.set(out_pdf)
+                proxy.selected_dpi.set(150)
+                proxy.draw_cut_lines.set(False)
+                proxy.islem_bitir = lambda *a, **k: None
+                proxy.pdf_olustur_islem("1 sideways")
+
+                self.assertTrue(os.path.isfile(out_pdf))
+                rendered = render_pdf_page(out_pdf, 0, dpi=150)
+                # Find non-white bounding box of the single centered card on A4
+                w, h = rendered.size
+                px = rendered.load()
+                xs, ys = [], []
+                for y in range(0, h, 4):
+                    for x in range(0, w, 4):
+                        r, g, b = px[x, y]
+                        if r < 245 or g < 245 or b < 245:
+                            xs.append(x)
+                            ys.append(y)
+                self.assertTrue(xs and ys)
+                cx = (min(xs) + max(xs)) // 2
+                y_top = min(ys) + (max(ys) - min(ys)) // 4
+                y_bot = min(ys) + 3 * (max(ys) - min(ys)) // 4
+                top_rgb = px[cx, y_top]
+                bot_rgb = px[cx, y_bot]
+                # Top quarter must be RED (old left half), bottom quarter must be BLUE (old right half)!
+                self.assertGreater(top_rgb[0], 180)
+                self.assertLess(top_rgb[2], 80)
+                self.assertGreater(bot_rgb[2], 180)
+                self.assertLess(bot_rgb[0], 80)
+
+                proxy._reset_all_rotations()
+                self.assertEqual(proxy.card_rotations, {})
+                self.assertEqual(proxy.card_tiles["sideways"].rot_btn.cget("text"), "↻")
+        finally:
+            root.destroy()
+            from core import widgets as _cw
+            _cw._RR_CACHE.clear()
 
 
 if __name__ == "__main__":

@@ -241,6 +241,7 @@ TR_TO_EN: dict[str, str] = {
     "İşlem durumu": "Activity Log",
     "Kart galerisi": "Card Gallery",
     "Sadece seçililer": "Selected Only",
+    "↻ Sıfırla": "↻ Reset Rot.",
     "Önizleme boyutu": "Thumbnail Size",
     "PDF baskı önizleme": "PDF Print Preview",
     "Kağıt ve çözünürlük": "Paper & Resolution",

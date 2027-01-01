@@ -9,6 +9,18 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 
 
+def rotate_image_cw(img: Image.Image, degrees_cw: int) -> Image.Image:
+    """Losslessly rotate a PIL image clockwise by 0 / 90 / 180 / 270 degrees."""
+    deg = int(degrees_cw) % 360
+    if deg == 90:
+        return img.transpose(Image.Transpose.ROTATE_270)
+    if deg == 180:
+        return img.transpose(Image.Transpose.ROTATE_180)
+    if deg == 270:
+        return img.transpose(Image.Transpose.ROTATE_90)
+    return img
+
+
 # ── Bounded LRU Thumbnail Cache (never stores full-res images in RAM!) ───────
 class ThumbnailCache:
     """Thread-safe LRU cache holding downscaled RGB previews (max_dim px)."""
@@ -48,15 +60,25 @@ class ThumbnailCache:
                 self._pil_cache.popitem(last=False)
         return im
 
-    def get_photo(self, path: str, target_w: int, target_h: int, rounded: bool = True) -> ImageTk.PhotoImage:
+    def get_photo(
+        self,
+        path: str,
+        target_w: int,
+        target_h: int,
+        rounded: bool = True,
+        rotate_cw: int = 0,
+    ) -> ImageTk.PhotoImage:
         """Return cached Tk PhotoImage for gallery tiles (must be called on main thread)."""
-        key = (path, target_w, target_h, rounded)
+        deg = int(rotate_cw) % 360
+        key = (path, target_w, target_h, rounded, deg)
         ph = self._photo_cache.get(key)
         if ph is not None:
             self._photo_cache.move_to_end(key)
             return ph
 
         base = self.get_preview(path)
+        if deg:
+            base = rotate_image_cw(base, deg)
         ratio = min(target_w / max(1, base.width), target_h / max(1, base.height))
         new_size = (max(1, int(base.width * ratio)), max(1, int(base.height * ratio)))
         thumb = base.resize(new_size, Image.LANCZOS)
