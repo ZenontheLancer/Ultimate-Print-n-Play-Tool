@@ -471,6 +471,12 @@ TR_TO_EN: dict[str, str] = {
     "Boş kart yuvalarını otomatik atla": "Auto-skip empty card slots",
     "Seçili Sayfaları Kartlara Böl": "Slice Selected Pages into Cards",
     "PDF Gömülü Görselleri": "PDF Embedded Images",
+    "Adları temizle": "Clear Names",
+    "Ad:": "Name:",
+    "— Atlandı —": "— Skipped —",
+    "Kartı tut & sürükle: Sıra değiştir  •  Tıkla: Seç / Kaldır  •  Ad kutusu: Özel dosya adı (boş = önek + sıra)": (
+        "Drag card: Reorder  •  Click: Toggle select  •  Name box: Custom filename (blank = prefix + order)"
+    ),
     "Tümünü seç": "Select All",
     "Hiçbirini seçme": "Select None",
     "Tümünü kaldır": "Clear All",
@@ -737,6 +743,8 @@ _REGEX_RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Boyut:\s*(.+)$"), r"Size: \1"),
     (re.compile(r"^(\d+)\s+benzersiz\s+•\s+(\d+)\s+toplam kart$"), r"\1 unique • \2 total cards"),
     (re.compile(r"^(\d+)\s+adet / sayfa$"), r"\1 per page"),
+    (re.compile(r"^✓ (\d+) gömülü görsel bulundu\. Sürükleyerek sıralayabilir veya özel ad yazabilirsiniz\.$"), r"✓ Found \1 embedded images. Drag to reorder or enter custom names."),
+    (re.compile(r"^✓ Kart sırası güncellendi \(#(\d+) → #(\d+)\)\.$"), r"✓ Card order updated (#\1 → #\2)."),
 ]
 
 

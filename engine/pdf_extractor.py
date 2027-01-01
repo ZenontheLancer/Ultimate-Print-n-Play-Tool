@@ -42,6 +42,7 @@ class ExtractedImageItem:
     preview_pil: Image.Image  # downscaled <= 240px RGB preview for fast gallery UI
     selected: bool = True
     source_name: str = ""     # basename of originating PDF (shown in multi-PDF mode)
+    custom_name: str = ""     # optional per-card filename stem overriding prefix+order
 
 
 @dataclass
@@ -292,7 +293,11 @@ def save_embedded_images(
     quality: int = 92,
     on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> list[str]:
-    """Save selected ExtractedImageItems to output_dir in parallel."""
+    """Save selected ExtractedImageItems to output_dir in exact gallery order.
+
+    Items with a non-empty ``custom_name`` use that sanitized name; unnamed items use
+    ``<prefix><seq>`` following the exact sequence of ``items`` (after any drag-reordering).
+    """
     os.makedirs(output_dir, exist_ok=True)
     active = [it for it in items if it.selected]
     if not active:
@@ -302,19 +307,41 @@ def save_embedded_images(
     fmt_upper = format_mode.upper()
     clean_prefix = sanitize_filename(prefix)
 
-    def _save_one(seq: int, it: ExtractedImageItem) -> str:
-        num = str(seq).zfill(digits)
+    # Pre-compute deterministic, collision-free paths in exact reordered sequence
+    used_names: dict[str, int] = {}
+    save_plan: list[tuple[int, ExtractedImageItem, str, str]] = []
+    for seq, it in enumerate(active, start=1):
         suffix = f"_x{it.usage_count}" if (add_count_suffix and it.usage_count > 1) else ""
-        stem = f"{clean_prefix}{num}{suffix}"
+        raw_custom = (it.custom_name or "").strip()
+        clean_custom = sanitize_filename(raw_custom) if raw_custom else ""
+        if clean_custom:
+            base_stem = f"{clean_custom}{suffix}"
+        else:
+            num = str(seq).zfill(digits)
+            base_stem = f"{clean_prefix}{num}{suffix}"
 
         if fmt_upper == "SOURCE":
-            out_path = os.path.join(output_dir, f"{stem}{it.ext}")
+            pil_fmt, ext = "SOURCE", it.ext
+        else:
+            pil_fmt, ext = EXPORT_FORMATS.get(fmt_upper, ("PNG", ".png"))
+
+        key = f"{base_stem}{ext}".lower()
+        if key in used_names:
+            used_names[key] += 1
+            final_stem = f"{base_stem}_{used_names[key]}"
+        else:
+            used_names[key] = 1
+            final_stem = base_stem
+
+        out_path = os.path.join(output_dir, f"{final_stem}{ext}")
+        save_plan.append((seq, it, out_path, pil_fmt))
+
+    def _save_one(it: ExtractedImageItem, out_path: str, pil_fmt: str) -> str:
+        if pil_fmt == "SOURCE":
             with open(out_path, "wb") as f:
                 f.write(it.raw_bytes)
             return out_path
 
-        pil_fmt, ext = EXPORT_FORMATS.get(fmt_upper, ("PNG", ".png"))
-        out_path = os.path.join(output_dir, f"{stem}{ext}")
         with Image.open(io.BytesIO(it.raw_bytes)) as im:
             if pil_fmt in ("JPEG", "BMP") and im.mode != "RGB":
                 im = im.convert("RGB")
@@ -326,13 +353,13 @@ def save_embedded_images(
     workers = min(8, max(2, os.cpu_count() or 4))
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = {pool.submit(_save_one, seq, it): seq for seq, it in enumerate(active, start=1)}
+        futs = {pool.submit(_save_one, it, out_path, pil_fmt): seq for seq, it, out_path, pil_fmt in save_plan}
         for fut in as_completed(futs):
             seq = futs[fut]
             saved[seq] = fut.result()
             done += 1
             if on_progress:
-                on_progress(done, len(active))
+                on_progress(done, len(save_plan))
 
     return [saved[i] for i in sorted(saved.keys())]
 

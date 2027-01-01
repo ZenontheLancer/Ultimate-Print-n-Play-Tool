@@ -46,7 +46,7 @@ from engine.pdf_extractor import (
     save_embedded_images,
     scan_embedded_images_multi,
 )
-from engine.sheet_splitter import EXPORT_FORMATS
+from engine.sheet_splitter import EXPORT_FORMATS, sanitize_filename
 
 
 class PdfExtractorView(tk.Frame):
@@ -75,8 +75,11 @@ class PdfExtractorView(tk.Frame):
         self.emb_format = tk.StringVar(value="SOURCE")
         self.emb_prefix = tk.StringVar(value="card_")
         self._extracted_items: list[ExtractedImageItem] = []
-        self._gallery_photos: list[ImageTk.PhotoImage] = []
+        self._photo_cache: dict[str, ImageTk.PhotoImage] = {}
         self._item_vars: dict[str, tk.BooleanVar] = {}
+        self._name_vars: dict[str, tk.StringVar] = {}
+        self._card_widgets: list[dict] = []  # [{"idx": int, "item": ExtractedImageItem, "frame": Frame, ...}]
+        self._drag_state: Optional[dict] = None
 
         # Mode B (Grid Ripper) state
         self.grid_page_mode = tk.StringVar(value="odd")     # common PnP: odd=fronts, even=backs
@@ -104,6 +107,8 @@ class PdfExtractorView(tk.Frame):
 
         self._setup_ui()
         self._bind_grid_traces()
+        self.emb_prefix.trace_add("write", lambda *a: self._refresh_embedded_order_labels())
+        self.emb_add_count.trace_add("write", lambda *a: self._refresh_embedded_order_labels())
 
     def handle_file_drop(self, paths: list[str]) -> None:
         pdfs: list[str] = []
@@ -335,10 +340,23 @@ class PdfExtractorView(tk.Frame):
         make_btn(bar, "Tümünü seç", lambda: self._set_all_emb_selected(True), font=theme.FONT_SMALL, pady=4, padx=10).pack(
             side="right", padx=(0, 6)
         )
+        make_btn(bar, "Adları temizle", self._clear_all_emb_names, kind="ghost", font=theme.FONT_SMALL, pady=4, padx=10).pack(
+            side="right", padx=(0, 6)
+        )
         tk.Frame(self.pane_embedded, bg=theme.BORDER_COLOR, height=1).pack(fill="x")
 
         outer, self.emb_gallery_canvas, self.emb_gallery_inner = make_scrollable_frame(self.pane_embedded, bg=theme.BG_PANEL)
         outer.pack(fill="both", expand=True)
+
+        hint = tk.Frame(self.pane_embedded, bg=theme.BG_PANEL, padx=12, pady=5)
+        hint.pack(fill="x")
+        tk.Label(
+            hint,
+            text="Kartı tut & sürükle: Sıra değiştir  •  Tıkla: Seç / Kaldır  •  Ad kutusu: Özel dosya adı (boş = önek + sıra)",
+            font=theme.FONT_SMALL,
+            bg=theme.BG_PANEL,
+            fg=theme.FG_MUTED,
+        ).pack(side="left")
 
     def _build_right_grid_pane(self) -> None:
         self.pane_grid = tk.Frame(self.right_frame, bg=theme.BG_PANEL)
@@ -395,6 +413,7 @@ class PdfExtractorView(tk.Frame):
             self._render_grid_canvas()
 
     def _on_mode_tab_changed(self, _e=None) -> None:
+        self._cancel_card_drag()
         idx = self.notebook.index("current")
         self._show_right_pane(idx)
         if idx == 1 and self.pdf_path_var.get() and self._preview_pil is None:
@@ -588,7 +607,7 @@ class PdfExtractorView(tk.Frame):
                         0, lambda dd=d, tt=t: self.progress.config(maximum=tt, value=dd)
                     ),
                 )
-                self.after(0, lambda: self._populate_embedded_gallery(items))
+                self.after(0, lambda: self._populate_embedded_gallery(items, reset_cache=True))
             except Exception as e:
                 self.after(0, lambda err=e: messagebox.showerror("Hata", f"Tarama hatası:\n{err}"))
             finally:
@@ -596,84 +615,405 @@ class PdfExtractorView(tk.Frame):
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _populate_embedded_gallery(self, items: list[ExtractedImageItem]) -> None:
+    def _compute_preview_stem(self, item: ExtractedImageItem, active_seq: Optional[int], digits: int) -> str:
+        """Compute the live filename stem preview matching save_embedded_images()."""
+        if not item.selected or active_seq is None:
+            return tr("— Atlandı —")
+        suffix = f"_x{item.usage_count}" if (self.emb_add_count.get() and item.usage_count > 1) else ""
+        raw_custom = (item.custom_name or "").strip()
+        clean_custom = sanitize_filename(raw_custom) if raw_custom else ""
+        if clean_custom:
+            return f"{clean_custom}{suffix}"
+        clean_prefix = sanitize_filename(self.emb_prefix.get())
+        return f"{clean_prefix}{str(active_seq).zfill(digits)}{suffix}"
+
+    def _refresh_embedded_order_labels(self) -> None:
+        """Update order badges, checkmarks, borders, and output filename previews without rebuilding widgets."""
+        if not self._card_widgets:
+            return
+        active_items = [it for it in self._extracted_items if it.selected]
+        digits = max(3, len(str(max(1, len(active_items)))))
+        seq_map: dict[str, int] = {it.uid: seq for seq, it in enumerate(active_items, start=1)}
+
+        for idx, rec in enumerate(self._card_widgets):
+            it: ExtractedImageItem = rec["item"]
+            it.index = idx + 1
+            active_seq = seq_map.get(it.uid)
+            stem = self._compute_preview_stem(it, active_seq, digits)
+            is_sel = bool(it.selected)
+            rec["frame"].config(
+                highlightbackground=theme.ACCENT_BLUE if is_sel else theme.BORDER_COLOR,
+                highlightthickness=2 if is_sel else 1,
+            )
+            rec["chk_lbl"].config(
+                text="✓" if is_sel else " ",
+                bg=theme.ACCENT_BLUE if is_sel else theme.BG_INPUT,
+                fg=theme.ON_ACCENT if is_sel else theme.FG_DIM,
+            )
+            rec["order_lbl"].config(
+                text=f"#{idx + 1}",
+                fg=theme.ACCENT_BLUE if is_sel else theme.FG_DIM,
+            )
+            rec["stem_lbl"].config(
+                text=stem,
+                fg=theme.SUCCESS_GREEN if (is_sel and it.custom_name.strip()) else (theme.FG_PRIMARY if is_sel else theme.FG_DIM),
+            )
+
+    def _populate_embedded_gallery(self, items: list[ExtractedImageItem], reset_cache: bool = False) -> None:
+        self._cancel_card_drag()
         self._extracted_items = items
+        if reset_cache:
+            self._photo_cache.clear()
         for w in self.emb_gallery_inner.winfo_children():
             w.destroy()
-        self._gallery_photos.clear()
         self._item_vars.clear()
-        self.lbl_emb_count.config(text=f"{len(items)} benzersiz görsel")
+        self._name_vars.clear()
+        self._card_widgets.clear()
+        self.lbl_emb_count.config(text=tr(f"{len(items)} benzersiz görsel"))
 
         if not items:
             tk.Label(
                 self.emb_gallery_inner,
-                text="Gömülü görsel bulunamadı.\n(PDF vektör/sayfa bütünüyse '2. Izgarayla Kart Kes' sekmesini kullanın.)",
+                text=tr("Gömülü görsel bulunamadı.\n(PDF vektör/sayfa bütünüyse '2. Izgarayla Kart Kes' sekmesini kullanın.)"),
                 font=theme.FONT_UI,
                 bg=theme.BG_PANEL,
                 fg=theme.FG_MUTED,
                 justify="center",
             ).pack(pady=40)
-            self.lbl_status.config(text="Gömülü görsel bulunamadı — 2. sekmeden ızgarayla kesebilirsiniz.")
+            self.lbl_status.config(text=tr("Gömülü görsel bulunamadı — 2. sekmeden ızgarayla kesebilirsiniz."))
             return
 
         cols = 4
-        for i, it in enumerate(items):
-            r, c = divmod(i, cols)
+        for c in range(cols):
             self.emb_gallery_inner.grid_columnconfigure(c, weight=1, uniform="eg")
+
+        for i, it in enumerate(items):
+            it.index = i + 1
+            r, c = divmod(i, cols)
             card = tk.Frame(
                 self.emb_gallery_inner,
                 bg=theme.BG_SURFACE,
                 highlightbackground=theme.ACCENT_BLUE if it.selected else theme.BORDER_COLOR,
-                highlightthickness=1,
+                highlightthickness=2 if it.selected else 1,
                 padx=6,
                 pady=6,
             )
             card.grid(row=r, column=c, sticky="nsew", padx=5, pady=5)
-            ph = ImageTk.PhotoImage(it.preview_pil)
-            self._gallery_photos.append(ph)
+
+            # ── Card Header: Checkbox + Order # + Usage Count + Drag Grip (⋮⋮) ──
+            hdr = tk.Frame(card, bg=theme.BG_SURFACE, cursor="fleur")
+            hdr.pack(fill="x", pady=(0, 4))
+
+            chk_lbl = tk.Label(
+                hdr,
+                text="✓" if it.selected else " ",
+                width=2,
+                font=theme.FONT_SMALL,
+                bg=theme.ACCENT_BLUE if it.selected else theme.BG_INPUT,
+                fg=theme.ON_ACCENT if it.selected else theme.FG_DIM,
+                highlightbackground=theme.BORDER_COLOR,
+                highlightthickness=1,
+                cursor="hand2",
+            )
+            chk_lbl.pack(side="left")
+
+            order_lbl = tk.Label(
+                hdr,
+                text=f"#{i + 1}",
+                font=theme.FONT_BOLD,
+                bg=theme.BG_SURFACE,
+                fg=theme.ACCENT_BLUE if it.selected else theme.FG_DIM,
+                cursor="fleur",
+            )
+            order_lbl.pack(side="left", padx=(6, 0))
+
+            grip_lbl = tk.Label(
+                hdr,
+                text="⋮⋮",
+                font=theme.FONT_BOLD,
+                bg=theme.BG_SURFACE,
+                fg=theme.FG_MUTED,
+                cursor="fleur",
+            )
+            grip_lbl.pack(side="right")
+
+            if it.usage_count > 1:
+                tk.Label(
+                    hdr,
+                    text=f"×{it.usage_count}",
+                    font=theme.FONT_SMALL,
+                    bg=theme.BG_PANEL,
+                    fg=theme.WARNING_AMBER,
+                    padx=5,
+                    pady=0,
+                    cursor="fleur",
+                ).pack(side="right", padx=(0, 4))
+
+            # ── Cached Thumbnail Preview ──
+            ph = self._photo_cache.get(it.uid)
+            if ph is None:
+                ph = ImageTk.PhotoImage(it.preview_pil)
+                self._photo_cache[it.uid] = ph
             lbl_im = tk.Label(card, image=ph, bg=theme.BG_INPUT, cursor="hand2")
             lbl_im.pack(pady=(0, 4))
 
-            bvar = tk.BooleanVar(value=it.selected)
-            self._item_vars[it.uid] = bvar
-
-            def _toggle(item=it, v=bvar, frm=card):
-                nv = not v.get()
-                v.set(nv)
-                item.selected = nv
-                frm.config(highlightbackground=theme.ACCENT_BLUE if nv else theme.BORDER_COLOR)
-
-            lbl_im.bind("<Button-1>", lambda e, fn=_toggle: fn())
-            cnt_txt = f"  •  ×{it.usage_count}" if it.usage_count > 1 else ""
-            tk.Label(
+            # ── Live Filename Preview Label (reflects drag order + prefix + custom name) ──
+            stem_lbl = tk.Label(
                 card,
-                text=f"#{it.index} ({it.width}×{it.height}){cnt_txt}",
+                text="",
                 font=theme.FONT_SMALL,
                 bg=theme.BG_SURFACE,
                 fg=theme.FG_PRIMARY,
-            ).pack()
+                cursor="fleur",
+            )
+            stem_lbl.pack(fill="x")
+
+            # ── Per-Card Custom Name Input ──
+            name_row = tk.Frame(card, bg=theme.BG_SURFACE)
+            name_row.pack(fill="x", pady=(3, 3))
+            tk.Label(
+                name_row,
+                text=tr("Ad:"),
+                font=theme.FONT_SMALL,
+                bg=theme.BG_SURFACE,
+                fg=theme.FG_MUTED,
+            ).pack(side="left", padx=(0, 4))
+            nvar = tk.StringVar(value=it.custom_name)
+            self._name_vars[it.uid] = nvar
+            ent_name = tk.Entry(name_row, textvariable=nvar, width=12)
+            style_entry(ent_name)
+            ent_name.configure(font=theme.FONT_SMALL)
+            ent_name.pack(side="left", fill="x", expand=True, ipady=2)
+
+            def _on_name_write(_n="", _i="", _m="", item=it, v=nvar):
+                item.custom_name = v.get()
+                self._refresh_embedded_order_labels()
+
+            nvar.trace_add("write", _on_name_write)
+
+            # ── Card Meta (Dimensions + Source/Page + Format) ──
             multi_src = len(self._pdf_entries) > 1 and it.source_name
             sub_txt = (
-                f"{it.source_name[:16]} • S.{it.first_page} • {it.ext.upper().lstrip('.')}"
+                f"{it.width}×{it.height} • {it.source_name[:12]} S.{it.first_page}"
                 if multi_src
-                else f"Sayfa {it.first_page} • {it.ext.upper().lstrip('.')}"
+                else f"{it.width}×{it.height} • S.{it.first_page} • {it.ext.upper().lstrip('.')}"
             )
-            tk.Label(
+            meta_lbl = tk.Label(
                 card,
                 text=sub_txt,
                 font=theme.FONT_SMALL,
                 bg=theme.BG_SURFACE,
                 fg=theme.FG_MUTED,
-            ).pack()
+                cursor="fleur",
+            )
+            meta_lbl.pack()
 
-        self.lbl_status.config(text=f"✓ {len(items)} gömülü görsel bulundu. Kaydetmek için tıklayarak seçebilirsiniz.")
+            bvar = tk.BooleanVar(value=it.selected)
+            self._item_vars[it.uid] = bvar
+
+            def _toggle_item(item=it, v=bvar):
+                nv = not item.selected
+                item.selected = nv
+                v.set(nv)
+                self._refresh_embedded_order_labels()
+
+            # Checkbox toggles directly on click without drag
+            chk_lbl.bind("<Button-1>", lambda e, fn=_toggle_item: (fn(), "break")[1])
+
+            # Drag-to-reorder on card frame, header, thumbnail, stem, and meta (never on name Entry!)
+            for drag_w in (card, hdr, order_lbl, grip_lbl, lbl_im, stem_lbl, meta_lbl):
+                drag_w.bind("<ButtonPress-1>", lambda e, idx=i, fn=_toggle_item: self._on_card_press(e, idx, fn))
+                drag_w.bind("<B1-Motion>", self._on_card_motion)
+                drag_w.bind("<ButtonRelease-1>", self._on_card_release)
+
+            self._card_widgets.append(
+                {
+                    "idx": i,
+                    "item": it,
+                    "frame": card,
+                    "chk_lbl": chk_lbl,
+                    "order_lbl": order_lbl,
+                    "stem_lbl": stem_lbl,
+                }
+            )
+
+        self._refresh_embedded_order_labels()
+        if reset_cache:
+            self.lbl_status.config(
+                text=tr(f"✓ {len(items)} gömülü görsel bulundu. Sürükleyerek sıralayabilir veya özel ad yazabilirsiniz.")
+            )
+
+    def _on_card_press(self, event, idx: int, toggle_fn) -> None:
+        self._cancel_card_drag()
+        self._drag_state = {
+            "src_idx": idx,
+            "x0": event.x_root,
+            "y0": event.y_root,
+            "active": False,
+            "target_idx": None,
+            "ghost": None,
+            "toggle_fn": toggle_fn,
+        }
+
+    def _hit_test_card_index(self, x_root: int, y_root: int) -> Optional[int]:
+        for rec in self._card_widgets:
+            frm: tk.Frame = rec["frame"]
+            try:
+                rx, ry = frm.winfo_rootx(), frm.winfo_rooty()
+                rw, rh = frm.winfo_width(), frm.winfo_height()
+            except Exception:
+                continue
+            if rx <= x_root <= rx + rw and ry <= y_root <= ry + rh:
+                return rec["idx"]
+        return None
+
+    def _on_card_motion(self, event) -> None:
+        st = self._drag_state
+        if not st:
+            return
+        dx = event.x_root - st["x0"]
+        dy = event.y_root - st["y0"]
+        if not st["active"]:
+            if dx * dx + dy * dy < 64:  # < 8 px threshold distinguishes click vs drag
+                return
+            st["active"] = True
+            src_idx = st["src_idx"]
+            it = self._extracted_items[src_idx]
+            # Create lightweight floating drag badge
+            try:
+                ghost = tk.Toplevel(self)
+                ghost.overrideredirect(True)
+                ghost.attributes("-topmost", True)
+                try:
+                    ghost.attributes("-alpha", 0.88)
+                except Exception:
+                    pass
+                ghost.configure(bg=theme.WARNING_AMBER)
+                box = tk.Frame(ghost, bg=theme.BG_SURFACE, padx=8, pady=5)
+                box.pack(padx=2, pady=2)
+                lbl_txt = (it.custom_name or "").strip() or f"#{src_idx + 1}"
+                tk.Label(
+                    box,
+                    text=f"⋮⋮  #{src_idx + 1}  {lbl_txt[:22]}",
+                    font=theme.FONT_BOLD,
+                    bg=theme.BG_SURFACE,
+                    fg=theme.WARNING_AMBER,
+                ).pack()
+                st["ghost"] = ghost
+            except Exception:
+                st["ghost"] = None
+            try:
+                self.winfo_toplevel().configure(cursor="fleur")
+            except Exception:
+                pass
+
+        ghost = st.get("ghost")
+        if ghost is not None:
+            try:
+                ghost.geometry(f"+{event.x_root + 14}+{event.y_root + 14}")
+            except Exception:
+                pass
+
+        # Gentle auto-scroll when dragging near top/bottom edge of gallery viewport
+        try:
+            cy0 = self.emb_gallery_canvas.winfo_rooty()
+            ch = self.emb_gallery_canvas.winfo_height()
+            if event.y_root < cy0 + 34:
+                self.emb_gallery_canvas.yview_scroll(-1, "units")
+            elif event.y_root > cy0 + ch - 34:
+                self.emb_gallery_canvas.yview_scroll(1, "units")
+        except Exception:
+            pass
+
+        hit = self._hit_test_card_index(event.x_root, event.y_root)
+        prev_target = st.get("target_idx")
+        if hit != prev_target:
+            # Restore previous target card border
+            if prev_target is not None and 0 <= prev_target < len(self._card_widgets):
+                pit = self._card_widgets[prev_target]["item"]
+                self._card_widgets[prev_target]["frame"].config(
+                    highlightbackground=theme.ACCENT_BLUE if pit.selected else theme.BORDER_COLOR,
+                    highlightthickness=2 if pit.selected else 1,
+                )
+            st["target_idx"] = hit
+            if hit is not None and hit != st["src_idx"] and 0 <= hit < len(self._card_widgets):
+                self._card_widgets[hit]["frame"].config(
+                    highlightbackground=theme.WARNING_AMBER,
+                    highlightthickness=3,
+                )
+
+    def _on_card_release(self, event) -> None:
+        st = self._drag_state
+        if not st:
+            return
+        was_active = st["active"]
+        src_idx = st["src_idx"]
+        target_idx = self._hit_test_card_index(event.x_root, event.y_root) if was_active else None
+        if target_idx is None:
+            target_idx = st.get("target_idx")
+        toggle_fn = st["toggle_fn"]
+        self._cancel_card_drag()
+
+        if was_active:
+            if target_idx is not None and target_idx != src_idx:
+                self._reorder_embedded_item(src_idx, target_idx)
+            else:
+                self._refresh_embedded_order_labels()
+        else:
+            toggle_fn()
+
+    def _cancel_card_drag(self) -> None:
+        st = self._drag_state
+        self._drag_state = None
+        if not st:
+            return
+        ghost = st.get("ghost")
+        if ghost is not None:
+            try:
+                ghost.destroy()
+            except Exception:
+                pass
+        try:
+            self.winfo_toplevel().configure(cursor="")
+        except Exception:
+            pass
+
+    def _reorder_embedded_item(self, src_idx: int, dst_idx: int) -> None:
+        """Move card from src_idx to dst_idx, preserving scroll offset and updating all sequence numbers."""
+        n = len(self._extracted_items)
+        if not (0 <= src_idx < n and 0 <= dst_idx < n) or src_idx == dst_idx:
+            return
+        try:
+            scroll_pos = self.emb_gallery_canvas.yview()[0]
+        except Exception:
+            scroll_pos = 0.0
+
+        moved = self._extracted_items.pop(src_idx)
+        self._extracted_items.insert(dst_idx, moved)
+        for seq, it in enumerate(self._extracted_items, start=1):
+            it.index = seq
+
+        self._populate_embedded_gallery(self._extracted_items, reset_cache=False)
+        try:
+            self.emb_gallery_canvas.update_idletasks()
+            self.emb_gallery_canvas.yview_moveto(scroll_pos)
+        except Exception:
+            pass
+        self.lbl_status.config(text=tr(f"✓ Kart sırası güncellendi (#{src_idx + 1} → #{dst_idx + 1})."))
+
+    def _clear_all_emb_names(self) -> None:
+        for it in self._extracted_items:
+            it.custom_name = ""
+            if it.uid in self._name_vars:
+                self._name_vars[it.uid].set("")
+        self._refresh_embedded_order_labels()
 
     def _set_all_emb_selected(self, flag: bool) -> None:
         for it in self._extracted_items:
             it.selected = flag
             if it.uid in self._item_vars:
                 self._item_vars[it.uid].set(flag)
-        self._populate_embedded_gallery(self._extracted_items)
+        self._refresh_embedded_order_labels()
 
     def _save_embedded_thread(self) -> None:
         out_dir = self.output_dir_var.get().strip()

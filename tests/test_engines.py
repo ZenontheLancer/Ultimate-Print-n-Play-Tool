@@ -759,6 +759,52 @@ class TestPdfExtractor(unittest.TestCase):
             self.assertEqual(len(set(res.output_files)), 4)
             self.assertEqual(len(res.errors), 0)
 
+    def test_embedded_reorder_and_custom_names_export_exact_order(self):
+        import io
+        from engine.pdf_extractor import ExtractedImageItem
+
+        def _make_item(uid: str, rgb: tuple[int, int, int], usage: int = 1, custom: str = "") -> ExtractedImageItem:
+            im = Image.new("RGB", (60, 80), rgb)
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            prev = im.copy()
+            return ExtractedImageItem(
+                uid=uid,
+                index=1,
+                width=60,
+                height=80,
+                ext=".png",
+                usage_count=usage,
+                first_page=1,
+                raw_bytes=buf.getvalue(),
+                preview_pil=prev,
+                selected=True,
+                custom_name=custom,
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            # Red, Green, Blue, Yellow -> reordered to [Blue, Red(custom="Ejderha"), Green(custom="Ejderha"), Yellow]
+            it_r = _make_item("r", (220, 30, 30), usage=1, custom="Ejderha")
+            it_g = _make_item("g", (30, 200, 50), usage=1, custom="Ejderha")  # intentional duplicate custom name!
+            it_b = _make_item("b", (30, 90, 230), usage=1, custom="")
+            it_y = _make_item("y", (240, 210, 30), usage=3, custom="")
+
+            reordered = [it_b, it_r, it_g, it_y]
+            out_dir = os.path.join(td, "ordered_out")
+            saved = save_embedded_images(reordered, out_dir, format_mode="PNG", add_count_suffix=True, prefix="card_")
+            names = [os.path.basename(p) for p in saved]
+            self.assertEqual(names, ["card_001.png", "Ejderha.png", "Ejderha_2.png", "card_004_x3.png"])
+
+            # Verify exact pixel contents match the reordered card sequence!
+            with Image.open(saved[0]) as im0:
+                self.assertEqual(im0.getpixel((10, 10)), (30, 90, 230))   # Blue is card_001!
+            with Image.open(saved[1]) as im1:
+                self.assertEqual(im1.getpixel((10, 10)), (220, 30, 30))   # Red is Ejderha!
+            with Image.open(saved[2]) as im2:
+                self.assertEqual(im2.getpixel((10, 10)), (30, 200, 50))   # Green is Ejderha_2!
+            with Image.open(saved[3]) as im3:
+                self.assertEqual(im3.getpixel((10, 10)), (240, 210, 30))  # Yellow is card_004_x3!
+
 
 class TestPdfTools(unittest.TestCase):
     def test_duplex_calibration_pdf_generation(self):
